@@ -133,7 +133,7 @@
             android:layout_marginTop="0dp"
             android:background="@color/lavender">
 
-            <WebView
+            <com.yvibe.app.YvWebView
                 android:id="@+id/webView"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent" />
