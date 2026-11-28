@@ -254,19 +254,36 @@ object Downloader {
     }
 
     /** Downloads in 9 MB pieces, the way the YouTube apps do. */
+    private fun open(url: String, ua: String, pos: Long, end: Long, mode: Int): HttpURLConnection {
+        val u = if (mode == 1) url + (if (url.contains("?")) "&" else "?") + "range=" + pos + "-" + end else url
+        val c = URL(u).openConnection() as HttpURLConnection
+        c.connectTimeout = 15000
+        c.readTimeout = 30000
+        c.setRequestProperty("User-Agent", ua)
+        c.setRequestProperty("Accept-Encoding", "identity")
+        c.setRequestProperty("Origin", "https://www.youtube.com")
+        c.setRequestProperty("Referer", "https://www.youtube.com/")
+        if (mode == 0) c.setRequestProperty("Range", "bytes=" + pos + "-" + end)
+        return c
+    }
+
+    /** Downloads in 9 MB pieces. If the server refuses one way it tries the other two ways. */
     private fun fetchTo(url: String, size: Long, out: File, ua: String, onBytes: (Long) -> Unit) {
         val chunk = 9_437_184L
         out.outputStream().use { os ->
             var pos = 0L
+            var mode = 0
             val buf = ByteArray(64 * 1024)
             while (size <= 0L || pos < size) {
                 val end = if (size > 0) minOf(pos + chunk - 1, size - 1) else pos + chunk - 1
-                val c = URL(url).openConnection() as HttpURLConnection
-                c.connectTimeout = 15000
-                c.readTimeout = 30000
-                c.setRequestProperty("User-Agent", ua)
-                c.setRequestProperty("Range", "bytes=" + pos + "-" + end)
-                val code = c.responseCode
+                var c = open(url, ua, pos, end, mode)
+                var code = c.responseCode
+                while (code !in 200..299 && pos == 0L && mode < 2) {
+                    c.disconnect()
+                    mode++
+                    c = open(url, ua, pos, end, mode)
+                    code = c.responseCode
+                }
                 if (code !in 200..299) {
                     c.disconnect()
                     throw IOException("server said " + code)
@@ -284,6 +301,7 @@ object Downloader {
                 c.disconnect()
                 pos += got
                 if (got <= 0L) break
+                if (mode == 2) break
                 if (size <= 0L && got < chunk) break
             }
         }
