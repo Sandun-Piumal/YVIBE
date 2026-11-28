@@ -30,7 +30,9 @@ import android.widget.PopupMenu
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
-import androidx.appcompat.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.webkit.CookieManager
 import java.net.HttpURLConnection
 import java.net.URL
 import androidx.activity.OnBackPressedCallback
@@ -370,18 +372,12 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun share(url: String, title: String) {
-            runOnUiThread {
-                val i = Intent(Intent.ACTION_SEND)
-                i.type = "text/plain"
-                i.putExtra(Intent.EXTRA_SUBJECT, title)
-                i.putExtra(Intent.EXTRA_TEXT, title + "\n" + url)
-                startActivity(Intent.createChooser(i, "Share"))
-            }
+            runOnUiThread { showShare(url, title) }
         }
 
         @JavascriptInterface
-        fun download(id: String, title: String) {
-            runOnUiThread { showDownload(id, title) }
+        fun download(id: String, title: String, visitorData: String) {
+            runOnUiThread { showDownload(id, title, visitorData) }
         }
 
         @JavascriptInterface
@@ -416,67 +412,95 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // ---------- Download: thumbnail / video quality -> gallery ----------
-    private fun mb(b: Long): String = if (b <= 0) "" else " - " + (b / 1048576L).coerceAtLeast(1L) + " MB"
+    // ---------- Share + Download bottom sheets ----------
+    private fun mb(b: Long): String = if (b <= 0) "" else (b / 1048576L).coerceAtLeast(1L).toString() + " MB"
 
-    private fun showDownload(id: String, title: String) {
-        Toast.makeText(this, "Loading qualities...", Toast.LENGTH_SHORT).show()
+    private fun showShare(url: String, title: String) {
+        val sheet = Sheet(this, title, navInset)
+        sheet.setRows(
+            listOf(
+                Sheet.Row(R.drawable.ic_link, "Copy link", url) {
+                    val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("link", url))
+                    Toast.makeText(this, "Link copied", Toast.LENGTH_SHORT).show()
+                },
+                Sheet.Row(R.drawable.ic_share_apps, "Share to other apps", "WhatsApp, Telegram, Messages...") {
+                    val i = Intent(Intent.ACTION_SEND)
+                    i.type = "text/plain"
+                    i.putExtra(Intent.EXTRA_SUBJECT, title)
+                    i.putExtra(Intent.EXTRA_TEXT, title + "\n" + url)
+                    startActivity(Intent.createChooser(i, "Share"))
+                }
+            )
+        )
+        sheet.show()
+    }
+
+    private fun showDownload(id: String, title: String, visitorData: String) {
+        val ctx = applicationContext
+        val sheet = Sheet(this, title, navInset)
+        val thumbRows = listOf(
+            Sheet.Row(0, "IMAGE", "", null),
+            Sheet.Row(R.drawable.ic_dl_image, "Thumbnail", "Best quality JPG") { Downloader.thumb(ctx, id, title) }
+        )
+        sheet.setLoading("Loading video qualities...")
+        sheet.show()
+        val cookie = try { CookieManager.getInstance().getCookie("https://www.youtube.com") ?: "" } catch (e: Exception) { "" }
         Thread {
             var fmts: List<Downloader.Fmt> = emptyList()
             var err = ""
             try {
-                fmts = Downloader.fetchFormats(id)
+                fmts = Downloader.fetchFormats(id, visitorData, cookie)
             } catch (e: Exception) {
                 err = e.message ?: "unknown error"
             }
-            runOnUiThread { showDownloadChoices(id, title, fmts, err) }
-        }.start()
-    }
+            runOnUiThread {
+                val rows = ArrayList<Sheet.Row>()
+                rows.addAll(thumbRows)
 
-    private fun showDownloadChoices(id: String, title: String, fmts: List<Downloader.Fmt>, err: String) {
-        val ctx = applicationContext
-        val labels = ArrayList<String>()
-        val acts = ArrayList<() -> Unit>()
-
-        labels.add("Thumbnail (image)")
-        acts.add { Downloader.thumb(ctx, id, title) }
-
-        val audio = fmts.filter { it.audioOnly && it.mime.startsWith("audio/mp4") }.maxByOrNull { it.bitrate }
-        val vids = fmts.filter {
-            !it.audioOnly && !it.hasAudio && it.mime.startsWith("video/mp4") && it.mime.contains("avc1")
-        }.groupBy { it.height }.mapValues { e -> e.value.maxByOrNull { it.bitrate }!! }
-        val heights = vids.keys.sortedDescending()
-        if (audio != null) {
-            for (h in heights) {
-                val v = vids[h]!!
-                val label = h.toString() + "p"
-                labels.add("Video " + label + mb(v.size + audio.size))
-                acts.add { Downloader.video(ctx, id, title, label, v, audio) }
+                val audio = fmts.filter { it.audioOnly && it.mime.startsWith("audio/mp4") }.maxByOrNull { it.bitrate }
+                val vids = fmts.filter {
+                    !it.audioOnly && !it.hasAudio && it.mime.startsWith("video/mp4") && it.mime.contains("avc1")
+                }.groupBy { it.height }.mapValues { e -> e.value.maxByOrNull { it.bitrate }!! }
+                val videoRows = ArrayList<Sheet.Row>()
+                if (audio != null) {
+                    for (h in vids.keys.sortedDescending()) {
+                        val v = vids[h]!!
+                        val label = h.toString() + "p"
+                        videoRows.add(Sheet.Row(R.drawable.ic_dl_video, label, mb(v.size + audio.size)) {
+                            Downloader.video(ctx, id, title, label, v, audio)
+                        })
+                    }
+                }
+                for (m in fmts.filter { it.hasAudio && !it.audioOnly && it.height > 0 }) {
+                    if (vids.containsKey(m.height) && audio != null) continue
+                    val label = m.height.toString() + "p"
+                    videoRows.add(Sheet.Row(R.drawable.ic_dl_video, label, mb(m.size)) {
+                        Downloader.video(ctx, id, title, label, m, null)
+                    })
+                }
+                if (videoRows.isNotEmpty()) {
+                    rows.add(Sheet.Row(0, "VIDEO", "", null))
+                    rows.addAll(videoRows)
+                }
+                if (audio != null) {
+                    rows.add(Sheet.Row(0, "AUDIO", "", null))
+                    rows.add(Sheet.Row(R.drawable.ic_dl_audio, "Audio only (M4A)", mb(audio.size)) {
+                        Downloader.audio(ctx, id, title, audio)
+                    })
+                }
+                if (videoRows.isEmpty() && audio == null) {
+                    rows.add(Sheet.Row(0, "VIDEO / AUDIO", "", null))
+                    rows.add(
+                        Sheet.Row(
+                            R.drawable.ic_dl_video, "Not available right now",
+                            if (err.isNotEmpty()) err else "YouTube did not give a download link for this video", null
+                        )
+                    )
+                }
+                sheet.setRows(rows)
             }
-        }
-        for (m in fmts.filter { it.hasAudio && !it.audioOnly && it.height > 0 }) {
-            if (vids.containsKey(m.height) && audio != null) continue
-            val label = m.height.toString() + "p"
-            labels.add("Video " + label + mb(m.size))
-            acts.add { Downloader.video(ctx, id, title, label, m, null) }
-        }
-        if (audio != null) {
-            labels.add("Audio only (m4a)" + mb(audio.size))
-            acts.add { Downloader.audio(ctx, id, title, audio) }
-        }
-
-        val b = AlertDialog.Builder(this)
-            .setTitle("Download")
-            .setItems(labels.toTypedArray()) { _, i -> acts[i]() }
-            .setNegativeButton("Cancel", null)
-        if (labels.size == 1) {
-            b.setMessage(
-                "Video download is not available for this video right now" +
-                    (if (err.isNotEmpty()) " (" + err + ")" else "") + ". You can still save the thumbnail."
-            )
-            b.setPositiveButton("Save thumbnail") { _, _ -> acts[0]() }
-        }
-        b.show()
+        }.start()
     }
 
     private fun applyCrop(cssPx: Double) {
@@ -915,6 +939,15 @@ render();
             /* chips, pinned bar, thumbnails (classes are set by the script below) */
             .yv-pin { top: 0 !important; transform: none !important; background: #F4F0FF !important; z-index: 5 !important; }
             .yv-gone, .yv-hide { display: none !important; }
+            .slim-video-action-bar-actions button[aria-label^="Like" i]:not([aria-label*="comment" i]),
+            .slim-video-action-bar-actions button[aria-label^="Dislike" i]:not([aria-label*="comment" i]),
+            .slim-video-action-bar-actions button[aria-label^="Share" i],
+            .slim-video-action-bar-actions button[aria-label^="Save" i],
+            .slim-video-action-bar-actions button[aria-label^="Report" i],
+            .slim-video-action-bar-actions button[aria-label^="Download" i],
+            .slim-video-action-bar-actions button[aria-label^="Clip" i],
+            .slim-video-action-bar-actions button[aria-label^="Thanks" i],
+            .slim-video-action-bar-actions button[aria-label^="Remix" i] { display: none !important; }
             .yv-acts { display: flex; gap: 8px; width: 100%; box-sizing: border-box; padding: 4px 12px 12px; overflow-x: auto;
                        -webkit-overflow-scrolling: touch; flex: 0 0 100%; }
             .yv-acts::-webkit-scrollbar { display: none; }
@@ -1380,7 +1413,9 @@ render();
     } else if (a === 'share') {
       YV.share('https://m.youtube.com/watch?v=' + vid, inf[0]);
     } else if (a === 'download') {
-      YV.download(vid, inf[0]);
+      var vd = '';
+      try { vd = (window.ytcfg && ytcfg.get && ytcfg.get('VISITOR_DATA')) || ''; } catch (e) {}
+      YV.download(vid, inf[0], vd);
     } else if (a === 'save') {
       var on = YV.toggleSave(vid, inf[0], inf[1]);
       sync();
