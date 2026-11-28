@@ -25,35 +25,74 @@ object Downloader {
 
     class Fmt(
         val height: Int, val url: String, val mime: String, val size: Long,
-        val hasAudio: Boolean, val audioOnly: Boolean, val bitrate: Int
+        val hasAudio: Boolean, val audioOnly: Boolean, val bitrate: Int, val ua: String
     )
 
-    private const val UA =
+    private class Cl(val ua: String, val num: String, val ver: String, val json: () -> JSONObject, val embed: Boolean)
+
+    private const val UA_VR =
         "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+    private const val UA_IOS =
+        "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
+    private const val UA_TV =
+        "Mozilla/5.0 (PlayStation; PlayStation 4/12.00) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.4 Safari/605.1.15"
     private const val CH = "yvibe_dl"
     private val ui = Handler(Looper.getMainLooper())
 
+    private val clients = listOf(
+        Cl(UA_VR, "28", "1.60.19", {
+            JSONObject().put("clientName", "ANDROID_VR").put("clientVersion", "1.60.19")
+                .put("deviceMake", "Oculus").put("deviceModel", "Quest 3")
+                .put("androidSdkVersion", 32).put("osName", "Android").put("osVersion", "12L")
+        }, false),
+        Cl(UA_IOS, "5", "20.10.4", {
+            JSONObject().put("clientName", "IOS").put("clientVersion", "20.10.4")
+                .put("deviceMake", "Apple").put("deviceModel", "iPhone16,2")
+                .put("osName", "iPhone").put("osVersion", "18.3.2.22D82")
+        }, false),
+        Cl(UA_TV, "85", "2.0", {
+            JSONObject().put("clientName", "TVHTML5_SIMPLY_EMBEDDED_PLAYER").put("clientVersion", "2.0")
+        }, true)
+    )
+
     // ---------- what can be downloaded ----------
-    fun fetchFormats(id: String): List<Fmt> {
-        val client = JSONObject()
-            .put("clientName", "ANDROID_VR").put("clientVersion", "1.60.19")
-            .put("deviceMake", "Oculus").put("deviceModel", "Quest 3")
-            .put("androidSdkVersion", 32).put("osName", "Android").put("osVersion", "12L")
-            .put("hl", "en").put("gl", "US")
+    fun fetchFormats(id: String, visitorData: String, cookie: String): List<Fmt> {
+        var lastErr = "not available"
+        for (cl in clients) {
+            try {
+                val r = tryClient(cl, id, visitorData, cookie)
+                if (r.isNotEmpty()) return r
+                lastErr = "no direct streams"
+            } catch (e: Exception) {
+                lastErr = e.message ?: lastErr
+            }
+        }
+        throw IOException(lastErr)
+    }
+
+    private fun tryClient(cl: Cl, id: String, visitorData: String, cookie: String): List<Fmt> {
+        val client = cl.json().put("hl", "en").put("gl", "US")
+        if (visitorData.isNotEmpty()) client.put("visitorData", visitorData)
+        val ctx = JSONObject().put("client", client)
+        if (cl.embed) ctx.put("thirdParty", JSONObject().put("embedUrl", "https://www.youtube.com/"))
         val body = JSONObject()
             .put("videoId", id).put("contentCheckOk", true).put("racyCheckOk", true)
-            .put("context", JSONObject().put("client", client))
+            .put("context", ctx)
         val c = URL("https://www.youtube.com/youtubei/v1/player?prettyPrint=false").openConnection() as HttpURLConnection
         c.requestMethod = "POST"
         c.doOutput = true
         c.connectTimeout = 15000
         c.readTimeout = 20000
         c.setRequestProperty("Content-Type", "application/json")
-        c.setRequestProperty("User-Agent", UA)
-        c.setRequestProperty("X-YouTube-Client-Name", "28")
-        c.setRequestProperty("X-YouTube-Client-Version", "1.60.19")
+        c.setRequestProperty("User-Agent", cl.ua)
+        c.setRequestProperty("X-YouTube-Client-Name", cl.num)
+        c.setRequestProperty("X-YouTube-Client-Version", cl.ver)
+        c.setRequestProperty("Origin", "https://www.youtube.com")
+        if (visitorData.isNotEmpty()) c.setRequestProperty("X-Goog-Visitor-Id", visitorData)
+        if (cookie.isNotEmpty()) c.setRequestProperty("Cookie", cookie)
         c.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
-        val txt = (if (c.responseCode in 200..299) c.inputStream else c.errorStream).bufferedReader().readText()
+        val stream = if (c.responseCode in 200..299) c.inputStream else c.errorStream
+        val txt = stream.bufferedReader().readText()
         c.disconnect()
         val j = JSONObject(txt)
         val sd = j.optJSONObject("streamingData")
@@ -72,7 +111,7 @@ object Downloader {
                     Fmt(
                         o.optInt("height", 0), url, mime,
                         o.optString("contentLength", "0").toLongOrNull() ?: 0L,
-                        hasAudio, audioOnly, o.optInt("bitrate", 0)
+                        hasAudio, audioOnly, o.optInt("bitrate", 0), cl.ua
                     )
                 )
             }
@@ -122,12 +161,12 @@ object Downloader {
                 val out: File
                 if (!needAudio) {
                     out = File(dir, "v.mp4")
-                    fetchTo(v.url, v.size, out, prog)
+                    fetchTo(v.url, v.size, out, v.ua, prog)
                 } else {
                     val vf = File(dir, "v.mp4")
                     val af = File(dir, "a.m4a")
-                    fetchTo(v.url, v.size, vf, prog)
-                    fetchTo(a!!.url, a.size, af, prog)
+                    fetchTo(v.url, v.size, vf, v.ua, prog)
+                    fetchTo(a!!.url, a.size, af, a.ua, prog)
                     notify(ctx, nid, title, "Joining video and audio...", -1, false)
                     out = File(dir, "o.mp4")
                     mux(vf, af, out)
@@ -154,7 +193,7 @@ object Downloader {
                 var done = 0L
                 var lastPct = -2
                 val f = File(dir, "a.m4a")
-                fetchTo(a.url, a.size, f) { n ->
+                fetchTo(a.url, a.size, f, a.ua) { n ->
                     done += n
                     val pct = if (a.size > 0) (done * 100 / a.size).toInt() else -1
                     if (pct != lastPct) {
@@ -215,7 +254,7 @@ object Downloader {
     }
 
     /** Downloads in 9 MB pieces, the way the YouTube apps do. */
-    private fun fetchTo(url: String, size: Long, out: File, onBytes: (Long) -> Unit) {
+    private fun fetchTo(url: String, size: Long, out: File, ua: String, onBytes: (Long) -> Unit) {
         val chunk = 9_437_184L
         out.outputStream().use { os ->
             var pos = 0L
@@ -225,7 +264,7 @@ object Downloader {
                 val c = URL(url).openConnection() as HttpURLConnection
                 c.connectTimeout = 15000
                 c.readTimeout = 30000
-                c.setRequestProperty("User-Agent", UA)
+                c.setRequestProperty("User-Agent", ua)
                 c.setRequestProperty("Range", "bytes=" + pos + "-" + end)
                 val code = c.responseCode
                 if (code !in 200..299) {
