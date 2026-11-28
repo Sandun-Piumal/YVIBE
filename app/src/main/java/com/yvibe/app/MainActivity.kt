@@ -1269,7 +1269,15 @@ render();
   var RE_DISLIKE = /^dislike\b(?!.*comment)/i;
   var RE_HIDE = /^(like|dislike|share|save|report|download|clip|thanks|remix)\b(?!.*comment)/i;
 
-  function svg(n) { return '<svg viewBox="0 0 24 24"><path d="' + P[n] + '"/></svg>'; }
+  var NS = 'http://www.w3.org/2000/svg';
+  function svg(n) {
+    var el = document.createElementNS(NS, 'svg');
+    el.setAttribute('viewBox', '0 0 24 24');
+    var pa = document.createElementNS(NS, 'path');
+    pa.setAttribute('d', P[n]);
+    el.appendChild(pa);
+    return el;
+  }
 
   function vidId() {
     var m = location.search.match(/[?&]v=([^&]+)/);
@@ -1309,20 +1317,21 @@ render();
     return [t, a];
   }
 
-  // hide the site's own like / dislike / share / save / flag buttons
+  // hide the site's own like / dislike / share / save / flag buttons (not the Subscribe button)
   function hideOriginals() {
-    var bs = document.querySelectorAll('button[aria-label]');
+    var box = document.querySelector('.slim-video-action-bar-actions');
+    var bs = (box || document).querySelectorAll('button[aria-label]');
     for (var i = 0; i < bs.length; i++) {
       var b = bs[i];
       if (b.closest('.yv-acts, .yv-hide')) continue;
       if (!RE_HIDE.test(b.getAttribute('aria-label') || '')) continue;
       if (b.closest('ytm-comment-thread-renderer, ytm-comment-renderer, ytm-comments-entry-point-header-renderer, [role="dialog"], ytm-bottom-sheet-renderer, ytm-engagement-panel-section-list-renderer')) continue;
-      var r = b.getBoundingClientRect();
-      if (r.width === 0 && r.height === 0) continue;
       var el = b;
       for (var k = 0; k < 4; k++) {
         var p = el.parentElement;
         if (!p || p.children.length !== 1) break;
+        if (p === box || (box && p.contains(box))) break;
+        if (p.querySelector('a[href^="/@"], a[href^="/channel/"], ytm-subscribe-button-renderer')) break;
         if (p.getBoundingClientRect().height > 90) break;
         el = p;
       }
@@ -1330,16 +1339,27 @@ render();
     }
   }
 
+  function btn(act, icon, label, cls, labelCls) {
+    var b = document.createElement('button');
+    b.className = 'yv-act' + (cls ? ' ' + cls : '');
+    b.setAttribute('data-a', act);
+    b.appendChild(svg(icon));
+    var sp = document.createElement('span');
+    sp.className = labelCls;
+    sp.textContent = label;
+    b.appendChild(sp);
+    return b;
+  }
+
   function build(vid) {
     var bar = document.createElement('div');
     bar.className = 'yv-acts';
     bar.setAttribute('data-vid', vid);
-    bar.innerHTML =
-      '<button class="yv-act" data-a="like">' + svg('like') + '<span class="n">Like</span></button>' +
-      '<button class="yv-act yv-d" data-a="dislike">' + svg('dislike') + '<span class="n">Dislike</span></button>' +
-      '<button class="yv-act" data-a="share">' + svg('share') + '<span>Share</span></button>' +
-      '<button class="yv-act" data-a="download">' + svg('download') + '<span>Download</span></button>' +
-      '<button class="yv-act" data-a="save">' + svg('save') + '<span class="s">Save</span></button>';
+    bar.appendChild(btn('like', 'like', 'Like', '', 'n'));
+    bar.appendChild(btn('dislike', 'dislike', 'Dislike', 'yv-d', 'n'));
+    bar.appendChild(btn('share', 'share', 'Share', '', 'l'));
+    bar.appendChild(btn('download', 'download', 'Download', '', 'l'));
+    bar.appendChild(btn('save', 'save', 'Save', '', 's'));
     bar.addEventListener('click', onClick);
     return bar;
   }
@@ -1393,19 +1413,15 @@ render();
     var bar = document.querySelector('.yv-acts');
     if (!vid) {
       if (bar) bar.remove();
-      if (document.body) document.body.classList.remove('yv-has-acts');
       return;
     }
-    if (!document.body) return;
 
-    // the site's own row of like / dislike / share / save / flag buttons: hide it, put ours right after it
     var box = document.querySelector('.slim-video-action-bar-actions');
-    if (box) box.classList.add('yv-hide');
-    else { try { hideOriginals(); } catch (e) {} }
+    try { hideOriginals(); } catch (e) {}
 
     if (!bar || !bar.isConnected || bar.getAttribute('data-vid') !== vid) {
       if (bar) bar.remove();
-      var anchor = box || null;
+      var anchor = box;
       if (!anchor) {
         var ow = document.querySelector('ytm-slim-owner-renderer');
         anchor = ow ? (ow.parentElement || ow) : null;
@@ -1413,17 +1429,15 @@ render();
       if (!anchor || !anchor.parentNode) return;
       bar = build(vid);
       anchor.parentNode.insertBefore(bar, anchor.nextSibling);
-      // if the site's row shares one line with the Subscribe button, move ours below that whole line
-      try {
-        if (bar.getBoundingClientRect().width < window.innerWidth * 0.7 && anchor.parentElement && anchor.parentElement.parentNode) {
-          anchor.parentElement.parentNode.insertBefore(bar, anchor.parentElement.nextSibling);
-        }
-      } catch (e) {}
       try { YV.votes(vid); } catch (e) {}
     }
     try { sync(); } catch (e) {}
+  }
 
-    // watch history: once the video has really started playing
+  // watch history: once the video has really started playing
+  function history() {
+    var vid = vidId();
+    if (!vid) return;
     var v = document.querySelector('video');
     if (v && !v.paused && v.currentTime > 2 && window.__yvHist !== vid) {
       window.__yvHist = vid;
@@ -1431,7 +1445,9 @@ render();
       try { YV.hist(vid, inf[0], inf[1]); } catch (e) {}
     }
   }
-  setInterval(tick, 1000);
+
+  setInterval(function () { try { tick(); } catch (e) {} }, 1000);
+  setInterval(function () { try { history(); } catch (e) {} }, 2000);
 })();
 
 // ---------- background playback: media notification ----------
