@@ -36,8 +36,6 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.webkit.WebViewCompat
-import androidx.webkit.WebViewFeature
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 
@@ -365,12 +363,6 @@ class MainActivity : AppCompatActivity() {
 
         web.addJavascriptInterface(CropBridge(), "YV")
 
-        // run the "always visible" script before the page's own scripts, so YouTube never sees the app go to the background
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-            WebViewCompat.addDocumentStartJavaScript(
-                web, VIS_JS, setOf("https://m.youtube.com", "https://www.youtube.com", "https://youtube.com")
-            )
-        }
 
         web.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
@@ -456,7 +448,6 @@ class MainActivity : AppCompatActivity() {
     /** CSS to hide the website's own top bar / bottom bar (we draw native ones). */
     /** Hides the site's own bars. Called early and often so they never flash on screen. */
     private fun injectCss(view: WebView) {
-        view.evaluateJavascript(VIS_JS, null)
         val url = view.url ?: return
         if (!url.startsWith("http") || url == START_URL) return
         val css = JSONObject.quote(HIDE_SITE_BARS_CSS)
@@ -934,7 +925,16 @@ class MainActivity : AppCompatActivity() {
     var onFeed = p.indexOf('/feed/') === 0;
 
     // chips
-    var first = onWatch ? null : findAllChip();
+    var first = null;
+    if (!onWatch) {
+      first = window.__yvFirst;
+      if (!first || !first.isConnected) {
+        first = null;
+        window.__yvFirstTry = (window.__yvFirstTry || 0) + 1;
+        if (window.__yvFirstTry % 3 === 1) first = findAllChip();   // the text search is costly: not on every tick
+        window.__yvFirst = first;
+      }
+    }
     if (first) {
       var cls = first.classList.length ? first.classList[0] : '';
       var sel = first.tagName + (cls ? '.' + CSS.escape(cls) : '');
@@ -975,9 +975,10 @@ class MainActivity : AppCompatActivity() {
     var imgs = document.querySelectorAll('img');
     for (var k = 0; k < imgs.length; k++) {
       var img = imgs[k];
-      var ir = img.getBoundingClientRect();
       if (onFeed) break;
-      if (ir.width < 250 || ir.height < 120) continue;
+      if (img.__yvDone || (img.__yvSmall || 0) > 3) continue;
+      var ir = img.getBoundingClientRect();
+      if (ir.width < 250 || ir.height < 120) { img.__yvSmall = (img.__yvSmall || 0) + 1; continue; }
       if (onWatch && img.closest('.html5-video-player, #player, ytm-player, .player-container, #player-container-id')) continue;
       if (onWatch && ir.top < 120 && window.scrollY < 5) continue;
       var best = img, cur = img;
@@ -990,9 +991,10 @@ class MainActivity : AppCompatActivity() {
         } else break;
       }
       if (best !== document.body && !best.classList.contains('yv-thumb')) best.classList.add('yv-thumb');
+      img.__yvDone = true;
     }
   }
-  setInterval(skin, 600);
+  setInterval(skin, 900);
 })();
 
 // ---------- background playback: media notification ----------
@@ -1002,7 +1004,7 @@ class MainActivity : AppCompatActivity() {
   var lastKey = '';
   var offCount = 0;
   ['touchstart', 'click'].forEach(function (n) {
-    document.addEventListener(n, function () { window.__yvTouch = Date.now(); }, true);
+    document.addEventListener(n, function () { window.__yvTouch = Date.now(); }, { capture: true, passive: true });
   });
 
   function vid() { return document.querySelector('video'); }
