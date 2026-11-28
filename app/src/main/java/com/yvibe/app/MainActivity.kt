@@ -915,7 +915,8 @@ render();
             /* chips, pinned bar, thumbnails (classes are set by the script below) */
             .yv-pin { top: 0 !important; transform: none !important; background: #F4F0FF !important; z-index: 5 !important; }
             .yv-gone, .yv-hide { display: none !important; }
-            .yv-acts { display: flex; gap: 8px; padding: 6px 12px 12px; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+            .yv-acts { display: flex; gap: 8px; width: 100%; box-sizing: border-box; padding: 4px 12px 12px; overflow-x: auto;
+                       -webkit-overflow-scrolling: touch; flex: 0 0 100%; }
             .yv-acts::-webkit-scrollbar { display: none; }
             .yv-act { flex: 0 0 auto; display: flex; align-items: center; gap: 7px; height: 40px; padding: 0 15px; border-radius: 20px;
                       border: 1px solid #FFFFFF; background: rgba(255,255,255,0.92); color: #1E1B3A; font: 600 14px Roboto, sans-serif; }
@@ -1266,6 +1267,7 @@ render();
   };
   var RE_LIKE = /^like\b(?!.*comment)/i;
   var RE_DISLIKE = /^dislike\b(?!.*comment)/i;
+  var RE_HIDE = /^(like|dislike|share|save|report|download|clip|thanks|remix)\b(?!.*comment)/i;
 
   function svg(n) { return '<svg viewBox="0 0 24 24"><path d="' + P[n] + '"/></svg>'; }
 
@@ -1301,26 +1303,31 @@ render();
     } catch (e) {}
     if (!t) t = (document.title || '').split(' - YouTube')[0];
     if (!a) {
-      var c = document.querySelector('ytm-slim-owner-renderer a[href^="/@"], .slim-owner-channel-name');
+      var c = document.querySelector('ytm-slim-owner-renderer a[href^="/@"], .slim-owner-channel-name, a[href^="/@"]');
       if (c) a = (c.textContent || '').trim();
     }
     return [t, a];
   }
 
-  // the site's own row of like / share / save / flag buttons (without the subscribe button)
-  function origRow() {
-    var lk = find(RE_LIKE);
-    if (!lk) return null;
-    var best = null, el = lk;
-    for (var i = 0; i < 8; i++) {
-      var p = el.parentElement;
-      if (!p || p === document.body) break;
-      if (p.querySelector('a[href^="/@"], a[href^="/channel/"], ytm-subscribe-button-renderer')) break;
-      if (p.getBoundingClientRect().height > 90) break;
-      best = p;
-      el = p;
+  // hide the site's own like / dislike / share / save / flag buttons
+  function hideOriginals() {
+    var bs = document.querySelectorAll('button[aria-label]');
+    for (var i = 0; i < bs.length; i++) {
+      var b = bs[i];
+      if (b.closest('.yv-acts, .yv-hide')) continue;
+      if (!RE_HIDE.test(b.getAttribute('aria-label') || '')) continue;
+      if (b.closest('ytm-comment-thread-renderer, ytm-comment-renderer, ytm-comments-entry-point-header-renderer, [role="dialog"], ytm-bottom-sheet-renderer, ytm-engagement-panel-section-list-renderer')) continue;
+      var r = b.getBoundingClientRect();
+      if (r.width === 0 && r.height === 0) continue;
+      var el = b;
+      for (var k = 0; k < 4; k++) {
+        var p = el.parentElement;
+        if (!p || p.children.length !== 1) break;
+        if (p.getBoundingClientRect().height > 90) break;
+        el = p;
+      }
+      el.classList.add('yv-hide');
     }
-    return best;
   }
 
   function build(vid) {
@@ -1384,25 +1391,41 @@ render();
   function tick() {
     var vid = vidId();
     var bar = document.querySelector('.yv-acts');
-    if (!vid) { if (bar) bar.remove(); return; }
-
-    var orig = origRow();
-    if (orig) orig.classList.add('yv-hide');
-
-    if (!bar || bar.getAttribute('data-vid') !== vid) {
+    if (!vid) {
       if (bar) bar.remove();
-      if (!orig) return;
-      var row = orig.parentElement;
-      if (!row || !row.parentNode) return;
+      if (document.body) document.body.classList.remove('yv-has-acts');
+      return;
+    }
+    if (!document.body) return;
+
+    // the site's own row of like / dislike / share / save / flag buttons: hide it, put ours right after it
+    var box = document.querySelector('.slim-video-action-bar-actions');
+    if (box) box.classList.add('yv-hide');
+    else { try { hideOriginals(); } catch (e) {} }
+
+    if (!bar || !bar.isConnected || bar.getAttribute('data-vid') !== vid) {
+      if (bar) bar.remove();
+      var anchor = box || null;
+      if (!anchor) {
+        var ow = document.querySelector('ytm-slim-owner-renderer');
+        anchor = ow ? (ow.parentElement || ow) : null;
+      }
+      if (!anchor || !anchor.parentNode) return;
       bar = build(vid);
-      row.parentNode.insertBefore(bar, row.nextSibling);
+      anchor.parentNode.insertBefore(bar, anchor.nextSibling);
+      // if the site's row shares one line with the Subscribe button, move ours below that whole line
+      try {
+        if (bar.getBoundingClientRect().width < window.innerWidth * 0.7 && anchor.parentElement && anchor.parentElement.parentNode) {
+          anchor.parentElement.parentNode.insertBefore(bar, anchor.parentElement.nextSibling);
+        }
+      } catch (e) {}
       try { YV.votes(vid); } catch (e) {}
     }
-    sync();
+    try { sync(); } catch (e) {}
 
     // watch history: once the video has really started playing
     var v = document.querySelector('video');
-    if (v && !v.paused && v.currentTime > 3 && window.__yvHist !== vid) {
+    if (v && !v.paused && v.currentTime > 2 && window.__yvHist !== vid) {
       window.__yvHist = vid;
       var inf = info();
       try { YV.hist(vid, inf[0], inf[1]); } catch (e) {}
