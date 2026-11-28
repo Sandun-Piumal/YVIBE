@@ -29,6 +29,10 @@ import android.widget.ImageView
 import android.widget.PopupMenu
 import android.widget.ProgressBar
 import android.widget.TextView
+import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
+import java.net.HttpURLConnection
+import java.net.URL
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -204,7 +208,8 @@ class MainActivity : AppCompatActivity() {
             val m = PopupMenu(this, v)
             m.menu.add(0, 0, 0, "Home")
             m.menu.add(0, 1, 1, "Subscriptions")
-            m.menu.add(0, 2, 2, "History")
+            m.menu.add(0, 6, 2, "Saved videos")
+            m.menu.add(0, 2, 2, "Watch history")
             m.menu.add(0, 3, 3, "Playlists")
             m.menu.add(0, 4, 4, "Liked videos")
             m.menu.add(0, 5, 5, "Watch later")
@@ -212,7 +217,8 @@ class MainActivity : AppCompatActivity() {
                 val url = when (item.itemId) {
                     0 -> if (hasBrowsed) BASE else START_URL
                     1 -> "$BASE/feed/subscriptions"
-                    2 -> "$BASE/feed/history"
+                    2 -> LIB_URL + "#history"
+                    6 -> LIB_URL
                     3 -> "$BASE/feed/library"
                     4 -> "$BASE/playlist?list=LL"
                     else -> "$BASE/playlist?list=WL"
@@ -268,7 +274,7 @@ class MainActivity : AppCompatActivity() {
     private fun setupTabs() {
         tabs += tab("Home", BASE, R.drawable.ic_home, R.drawable.ic_home_f)
         tabs += tab("Shorts", "$BASE/shorts", R.drawable.ic_shorts, R.drawable.ic_shorts_f)
-        tabs += tab("Subs", "$BASE/feed/subscriptions", R.drawable.ic_subs, R.drawable.ic_subs_f)
+        tabs += tab("Saved", LIB_URL, R.drawable.ic_saved, R.drawable.ic_saved_f)
         tabs += tab("You", "$BASE/feed/library", R.drawable.ic_you, R.drawable.ic_you_f)
         tabs.forEachIndexed { i, t ->
             t.box.setOnClickListener {
@@ -297,8 +303,8 @@ class MainActivity : AppCompatActivity() {
     private fun tabForUrl(url: String): Int {
         val path = Uri.parse(url).path ?: "/"
         return when {
+            url.contains("yvibe.local/library") -> 2
             path.startsWith("/shorts") -> 1
-            path.startsWith("/feed/subscriptions") -> 2
             path.startsWith("/feed/library") || path.startsWith("/feed/history") ||
                 path.startsWith("/playlist") -> 3
             else -> 0
@@ -330,6 +336,76 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun libGet(kind: String): String = Lib.get(applicationContext, kind).toString()
+
+        @JavascriptInterface
+        fun libRemove(kind: String, id: String) { Lib.remove(applicationContext, kind, id) }
+
+        @JavascriptInterface
+        fun libClear(kind: String) { Lib.clear(applicationContext, kind) }
+
+        @JavascriptInterface
+        fun isSaved(id: String): Boolean = Lib.isSaved(applicationContext, id)
+
+        @JavascriptInterface
+        fun toggleSave(id: String, title: String, channel: String): Boolean {
+            return if (Lib.isSaved(applicationContext, id)) {
+                Lib.remove(applicationContext, "saved", id)
+                false
+            } else {
+                Lib.add(applicationContext, "saved", id, title, channel)
+                true
+            }
+        }
+
+        @JavascriptInterface
+        fun hist(id: String, title: String, channel: String) {
+            Lib.add(applicationContext, "history", id, title, channel)
+        }
+
+        @JavascriptInterface
+        fun toast(msg: String) {
+            runOnUiThread { Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show() }
+        }
+
+        @JavascriptInterface
+        fun share(url: String, title: String) {
+            runOnUiThread {
+                val i = Intent(Intent.ACTION_SEND)
+                i.type = "text/plain"
+                i.putExtra(Intent.EXTRA_SUBJECT, title)
+                i.putExtra(Intent.EXTRA_TEXT, title + "\n" + url)
+                startActivity(Intent.createChooser(i, "Share"))
+            }
+        }
+
+        @JavascriptInterface
+        fun download(id: String, title: String) {
+            runOnUiThread { showDownload(id, title) }
+        }
+
+        @JavascriptInterface
+        fun votes(id: String) {
+            Thread {
+                try {
+                    val c = URL("https://returnyoutubedislikeapi.com/votes?videoId=" + Uri.encode(id))
+                        .openConnection() as HttpURLConnection
+                    c.connectTimeout = 8000
+                    c.readTimeout = 8000
+                    val txt = c.inputStream.bufferedReader().readText()
+                    c.disconnect()
+                    val j = JSONObject(txt).toString()
+                    runOnUiThread {
+                        web.evaluateJavascript(
+                            "window.__yvVotes&&window.__yvVotes(" + JSONObject.quote(id) + "," + j + ");", null
+                        )
+                    }
+                } catch (e: Exception) {
+                }
+            }.start()
+        }
+
+        @JavascriptInterface
         fun mediaEnd() {
             PlaybackService.stop(applicationContext)
         }
@@ -338,6 +414,69 @@ class MainActivity : AppCompatActivity() {
         fun shorts(on: Boolean) {
             runOnUiThread { setShortsMode(on) }
         }
+    }
+
+    // ---------- Download: thumbnail / video quality -> gallery ----------
+    private fun mb(b: Long): String = if (b <= 0) "" else " - " + (b / 1048576L).coerceAtLeast(1L) + " MB"
+
+    private fun showDownload(id: String, title: String) {
+        Toast.makeText(this, "Loading qualities...", Toast.LENGTH_SHORT).show()
+        Thread {
+            var fmts: List<Downloader.Fmt> = emptyList()
+            var err = ""
+            try {
+                fmts = Downloader.fetchFormats(id)
+            } catch (e: Exception) {
+                err = e.message ?: "unknown error"
+            }
+            runOnUiThread { showDownloadChoices(id, title, fmts, err) }
+        }.start()
+    }
+
+    private fun showDownloadChoices(id: String, title: String, fmts: List<Downloader.Fmt>, err: String) {
+        val ctx = applicationContext
+        val labels = ArrayList<String>()
+        val acts = ArrayList<() -> Unit>()
+
+        labels.add("Thumbnail (image)")
+        acts.add { Downloader.thumb(ctx, id, title) }
+
+        val audio = fmts.filter { it.audioOnly && it.mime.startsWith("audio/mp4") }.maxByOrNull { it.bitrate }
+        val vids = fmts.filter {
+            !it.audioOnly && !it.hasAudio && it.mime.startsWith("video/mp4") && it.mime.contains("avc1")
+        }.groupBy { it.height }.mapValues { e -> e.value.maxByOrNull { it.bitrate }!! }
+        val heights = vids.keys.sortedDescending()
+        if (audio != null) {
+            for (h in heights) {
+                val v = vids[h]!!
+                val label = h.toString() + "p"
+                labels.add("Video " + label + mb(v.size + audio.size))
+                acts.add { Downloader.video(ctx, id, title, label, v, audio) }
+            }
+        }
+        for (m in fmts.filter { it.hasAudio && !it.audioOnly && it.height > 0 }) {
+            if (vids.containsKey(m.height) && audio != null) continue
+            val label = m.height.toString() + "p"
+            labels.add("Video " + label + mb(m.size))
+            acts.add { Downloader.video(ctx, id, title, label, m, null) }
+        }
+        if (audio != null) {
+            labels.add("Audio only (m4a)" + mb(audio.size))
+            acts.add { Downloader.audio(ctx, id, title, audio) }
+        }
+
+        val b = AlertDialog.Builder(this)
+            .setTitle("Download")
+            .setItems(labels.toTypedArray()) { _, i -> acts[i]() }
+            .setNegativeButton("Cancel", null)
+        if (labels.size == 1) {
+            b.setMessage(
+                "Video download is not available for this video right now" +
+                    (if (err.isNotEmpty()) " (" + err + ")" else "") + ". You can still save the thumbnail."
+            )
+            b.setPositiveButton("Save thumbnail") { _, _ -> acts[0]() }
+        }
+        b.show()
     }
 
     private fun applyCrop(cssPx: Double) {
@@ -368,7 +507,7 @@ class MainActivity : AppCompatActivity() {
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                 progress.visibility = View.VISIBLE
                 injectCss(view)
-                if (url.startsWith("http") && url != START_URL && !hasBrowsed) {
+                if (url.startsWith("http") && !url.contains("yvibe.local") && !hasBrowsed) {
                     hasBrowsed = true
                     getSharedPreferences("yvibe", MODE_PRIVATE).edit().putBoolean("used", true).apply()
                 }
@@ -384,7 +523,7 @@ class MainActivity : AppCompatActivity() {
 
             override fun onPageFinished(view: WebView, url: String) {
                 progress.visibility = View.GONE
-                if (url.startsWith("http") && url != START_URL) injectUi(view)   // not on our own welcome page
+                if (url.startsWith("http") && !url.contains("yvibe.local")) injectUi(view)   // not on our own welcome page
             }
 
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
@@ -392,6 +531,11 @@ class MainActivity : AppCompatActivity() {
                 if (u == START_URL) {
                     return WebResourceResponse(
                         "text/html", "utf-8", ByteArrayInputStream(WELCOME_HTML.toByteArray(Charsets.UTF_8))
+                    )
+                }
+                if (u.startsWith(LIB_URL)) {
+                    return WebResourceResponse(
+                        "text/html", "utf-8", ByteArrayInputStream(LIB_HTML.toByteArray(Charsets.UTF_8))
                     )
                 }
                 if (u == LOGO_URL) {
@@ -449,7 +593,7 @@ class MainActivity : AppCompatActivity() {
     /** Hides the site's own bars. Called early and often so they never flash on screen. */
     private fun injectCss(view: WebView) {
         val url = view.url ?: return
-        if (!url.startsWith("http") || url == START_URL) return
+        if (!url.startsWith("http") || url.contains("yvibe.local")) return
         val css = JSONObject.quote(HIDE_SITE_BARS_CSS)
         view.evaluateJavascript(
             "(function(){var s=document.getElementById('yvibe-css');" +
@@ -606,6 +750,108 @@ class MainActivity : AppCompatActivity() {
         const val BASE = "https://m.youtube.com"
 
         // First page shown when the app opens (and for the Home tab).
+        const val LIB_HTML = """
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:#F4F0FF;font-family:Roboto,system-ui,sans-serif;color:#1E1B3A}
+body{padding:14px 14px 130px}
+.tabs{display:flex;gap:10px;margin:2px 0 14px}
+.tab{padding:10px 20px;border-radius:20px;background:rgba(255,255,255,.92);border:1px solid #fff;font-weight:600;font-size:14px;color:#1E1B3A;font-family:inherit}
+.tab.on{background:linear-gradient(135deg,#5B21B6,#7C3AED);color:#fff}
+.bar{display:flex;align-items:center;justify-content:space-between;margin:2px 4px 6px}
+.cnt{color:#6B6890;font-size:13px}
+.clear{color:#7C3AED;font-weight:700;font-size:13px;border:0;background:none;font-family:inherit}
+.day{font-size:13px;font-weight:700;color:#6B6890;margin:16px 4px 8px}
+.card{display:flex;gap:12px;background:#fff;border-radius:18px;padding:10px;margin-bottom:12px;box-shadow:0 4px 14px rgba(124,58,237,.10)}
+.th{flex:0 0 150px;height:84px;border-radius:12px;overflow:hidden;background:#e6defa}
+.th img{width:100%;height:100%;object-fit:cover;display:block}
+.inf{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center}
+.ti{font-size:14px;font-weight:600;line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.ch{font-size:12px;color:#6B6890;margin-top:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rm{flex:0 0 36px;align-self:center;height:36px;border-radius:18px;border:0;background:#F4F0FF;padding:0}
+.rm svg{width:18px;height:18px;stroke:#7C3AED;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.empty{text-align:center;color:#6B6890;margin-top:80px;font-size:15px;line-height:1.6;padding:0 20px}
+.empty b{display:block;color:#1E1B3A;font-size:19px;margin-bottom:6px}
+</style>
+</head>
+<body>
+<div class="tabs">
+  <button class="tab" id="t-saved">Saved</button>
+  <button class="tab" id="t-history">History</button>
+</div>
+<div id="list"></div>
+<script>
+var kind = location.hash === '#history' ? 'history' : 'saved';
+var TRASH = '<svg viewBox="0 0 24 24"><path d="M4 7h16 M9 7V4h6v3 M6 7l1 13h10l1-13 M10 11v6 M14 11v6"/></svg>';
+
+function load(k) {
+  try { return JSON.parse(YV.libGet(k)); } catch (e) { return []; }
+}
+function esc(s) {
+  return String(s || '').replace(/[&<>"]/g, function (c) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
+  });
+}
+function dayLabel(ts) {
+  var d = new Date(ts), t = new Date();
+  var a = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  var b = new Date(t.getFullYear(), t.getMonth(), t.getDate()).getTime();
+  var diff = Math.round((b - a) / 86400000);
+  if (diff <= 0) return 'Today';
+  if (diff === 1) return 'Yesterday';
+  return d.toDateString().slice(4);
+}
+function render() {
+  document.getElementById('t-saved').className = 'tab' + (kind === 'saved' ? ' on' : '');
+  document.getElementById('t-history').className = 'tab' + (kind === 'history' ? ' on' : '');
+  var items = load(kind);
+  var box = document.getElementById('list');
+  if (!items.length) {
+    box.innerHTML = kind === 'saved'
+      ? '<div class="empty"><b>Nothing saved yet</b>Tap Save under a video and it will show up here.</div>'
+      : '<div class="empty"><b>No watch history</b>Videos you watch will be listed here.</div>';
+    return;
+  }
+  var h = '<div class="bar"><span class="cnt">' + items.length + (items.length === 1 ? ' video' : ' videos') +
+          '</span><button class="clear" id="clr">' + (kind === 'saved' ? 'Remove all' : 'Clear history') + '</button></div>';
+  var lastDay = '';
+  for (var i = 0; i < items.length; i++) {
+    var it = items[i];
+    if (kind === 'history') {
+      var dl = dayLabel(it.ts);
+      if (dl !== lastDay) { lastDay = dl; h += '<div class="day">' + esc(dl) + '</div>'; }
+    }
+    h += '<div class="card" data-id="' + esc(it.id) + '">' +
+         '<div class="th"><img loading="lazy" src="https://i.ytimg.com/vi/' + esc(it.id) + '/mqdefault.jpg"></div>' +
+         '<div class="inf"><div class="ti">' + esc(it.title) + '</div><div class="ch">' + esc(it.channel) + '</div></div>' +
+         '<button class="rm" data-rm="' + esc(it.id) + '">' + TRASH + '</button></div>';
+  }
+  box.innerHTML = h;
+}
+document.getElementById('t-saved').onclick = function () { kind = 'saved'; history.replaceState(null, '', '#saved'); render(); };
+document.getElementById('t-history').onclick = function () { kind = 'history'; history.replaceState(null, '', '#history'); render(); };
+document.getElementById('list').onclick = function (e) {
+  var rm = e.target.closest('.rm');
+  if (rm) { YV.libRemove(kind, rm.getAttribute('data-rm')); render(); return; }
+  if (e.target.closest('#clr')) {
+    if (confirm(kind === 'saved' ? 'Remove all saved videos?' : 'Clear your watch history?')) { YV.libClear(kind); render(); }
+    return;
+  }
+  var c = e.target.closest('.card');
+  if (c) location.href = 'https://m.youtube.com/watch?v=' + c.getAttribute('data-id');
+};
+render();
+</script>
+</body>
+</html>
+"""
+
+        const val LIB_URL = "https://yvibe.local/library"
         const val START_URL = "https://yvibe.local/welcome"   // served from WELCOME_HTML below, no extra file
 
         // Requests containing any of these are dropped (ad servers / ad tracking)
@@ -668,7 +914,15 @@ class MainActivity : AppCompatActivity() {
 
             /* chips, pinned bar, thumbnails (classes are set by the script below) */
             .yv-pin { top: 0 !important; transform: none !important; background: #F4F0FF !important; z-index: 5 !important; }
-            .yv-gone { display: none !important; }
+            .yv-gone, .yv-hide { display: none !important; }
+            .yv-acts { display: flex; gap: 8px; padding: 6px 12px 12px; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+            .yv-acts::-webkit-scrollbar { display: none; }
+            .yv-act { flex: 0 0 auto; display: flex; align-items: center; gap: 7px; height: 40px; padding: 0 15px; border-radius: 20px;
+                      border: 1px solid #FFFFFF; background: rgba(255,255,255,0.92); color: #1E1B3A; font: 600 14px Roboto, sans-serif; }
+            .yv-act svg { width: 20px; height: 20px; fill: none; stroke: #1E1B3A; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+            .yv-d svg { transform: scaleY(-1); }
+            .yv-act.on { background: linear-gradient(135deg, #5B21B6, #7C3AED); color: #FFFFFF; }
+            .yv-act.on svg { stroke: #FFFFFF; }
             .yv-chip-first { margin-left: 12px !important; }
             .yv-chip { background: rgba(255,255,255,0.88) !important; border: 1px solid #FFFFFF !important; border-radius: 16px !important; }
             .yv-chip, .yv-chip * { color: #1E1B3A !important; }
@@ -995,6 +1249,166 @@ class MainActivity : AppCompatActivity() {
     }
   }
   setInterval(skin, 900);
+})();
+
+// ---------- watch page: our own action bar (like / dislike / share / download / save) ----------
+(function () {
+  if (window.__yvActs) return;
+  window.__yvActs = true;
+
+  var LIKE = 'M7 11v9H4v-9z M7 11l4-8c1.5 0 2.5 1 2.5 2.5V9H19a2 2 0 0 1 2 2.3l-1.2 7A2 2 0 0 1 17.8 20H7';
+  var P = {
+    like: LIKE,
+    dislike: LIKE,
+    share: 'M4 12v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7 M12 16V4 M7 9l5-5 5 5',
+    download: 'M12 4v12 M7 11l5 5 5-5 M5 20h14',
+    save: 'M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z'
+  };
+  var RE_LIKE = /^like\b(?!.*comment)/i;
+  var RE_DISLIKE = /^dislike\b(?!.*comment)/i;
+
+  function svg(n) { return '<svg viewBox="0 0 24 24"><path d="' + P[n] + '"/></svg>'; }
+
+  function vidId() {
+    var m = location.search.match(/[?&]v=([^&]+)/);
+    return (location.pathname.indexOf('/watch') === 0 && m) ? m[1] : '';
+  }
+
+  function find(re) {
+    var bs = document.querySelectorAll('button[aria-label]');
+    for (var i = 0; i < bs.length; i++) {
+      if (bs[i].closest('.yv-acts')) continue;
+      if (re.test(bs[i].getAttribute('aria-label') || '')) return bs[i];
+    }
+    return null;
+  }
+
+  function trim0(s) { return s.slice(-2) === '.0' ? s.slice(0, -2) : s; }
+  function fmt(n) {
+    n = +n;
+    if (!isFinite(n)) return '';
+    if (n >= 1e9) return trim0((n / 1e9).toFixed(1)) + 'B';
+    if (n >= 1e6) return trim0((n / 1e6).toFixed(n >= 1e7 ? 0 : 1)) + 'M';
+    if (n >= 1e3) return trim0((n / 1e3).toFixed(n >= 1e4 ? 0 : 1)) + 'K';
+    return String(n);
+  }
+
+  function info() {
+    var t = '', a = '';
+    try {
+      var m = navigator.mediaSession && navigator.mediaSession.metadata;
+      if (m) { t = m.title || ''; a = m.artist || ''; }
+    } catch (e) {}
+    if (!t) t = (document.title || '').split(' - YouTube')[0];
+    if (!a) {
+      var c = document.querySelector('ytm-slim-owner-renderer a[href^="/@"], .slim-owner-channel-name');
+      if (c) a = (c.textContent || '').trim();
+    }
+    return [t, a];
+  }
+
+  // the site's own row of like / share / save / flag buttons (without the subscribe button)
+  function origRow() {
+    var lk = find(RE_LIKE);
+    if (!lk) return null;
+    var best = null, el = lk;
+    for (var i = 0; i < 8; i++) {
+      var p = el.parentElement;
+      if (!p || p === document.body) break;
+      if (p.querySelector('a[href^="/@"], a[href^="/channel/"], ytm-subscribe-button-renderer')) break;
+      if (p.getBoundingClientRect().height > 90) break;
+      best = p;
+      el = p;
+    }
+    return best;
+  }
+
+  function build(vid) {
+    var bar = document.createElement('div');
+    bar.className = 'yv-acts';
+    bar.setAttribute('data-vid', vid);
+    bar.innerHTML =
+      '<button class="yv-act" data-a="like">' + svg('like') + '<span class="n">Like</span></button>' +
+      '<button class="yv-act yv-d" data-a="dislike">' + svg('dislike') + '<span class="n">Dislike</span></button>' +
+      '<button class="yv-act" data-a="share">' + svg('share') + '<span>Share</span></button>' +
+      '<button class="yv-act" data-a="download">' + svg('download') + '<span>Download</span></button>' +
+      '<button class="yv-act" data-a="save">' + svg('save') + '<span class="s">Save</span></button>';
+    bar.addEventListener('click', onClick);
+    return bar;
+  }
+
+  function onClick(e) {
+    var b = e.target.closest('.yv-act');
+    if (!b) return;
+    var a = b.getAttribute('data-a');
+    var vid = vidId();
+    if (!vid) return;
+    var inf = info();
+    if (a === 'like') {
+      var l = find(RE_LIKE); if (l) l.click();
+      setTimeout(sync, 400);
+    } else if (a === 'dislike') {
+      var d = find(RE_DISLIKE); if (d) d.click();
+      setTimeout(sync, 400);
+    } else if (a === 'share') {
+      YV.share('https://m.youtube.com/watch?v=' + vid, inf[0]);
+    } else if (a === 'download') {
+      YV.download(vid, inf[0]);
+    } else if (a === 'save') {
+      var on = YV.toggleSave(vid, inf[0], inf[1]);
+      sync();
+      YV.toast(on ? 'Saved to your library' : 'Removed from saved');
+    }
+  }
+
+  function sync() {
+    var bar = document.querySelector('.yv-acts');
+    if (!bar) return;
+    var l = find(RE_LIKE), d = find(RE_DISLIKE);
+    bar.querySelector('[data-a="like"]').classList.toggle('on', !!l && l.getAttribute('aria-pressed') === 'true');
+    bar.querySelector('[data-a="dislike"]').classList.toggle('on', !!d && d.getAttribute('aria-pressed') === 'true');
+    var sv = bar.querySelector('[data-a="save"]');
+    var saved = false;
+    try { saved = YV.isSaved(vidId()); } catch (e) {}
+    sv.classList.toggle('on', saved);
+    sv.querySelector('.s').textContent = saved ? 'Saved' : 'Save';
+  }
+
+  window.__yvVotes = function (vid, j) {
+    var bar = document.querySelector('.yv-acts');
+    if (!bar || bar.getAttribute('data-vid') !== vid || !j) return;
+    if (j.likes != null) bar.querySelector('[data-a="like"] .n').textContent = fmt(j.likes);
+    if (j.dislikes != null) bar.querySelector('[data-a="dislike"] .n').textContent = fmt(j.dislikes);
+  };
+
+  function tick() {
+    var vid = vidId();
+    var bar = document.querySelector('.yv-acts');
+    if (!vid) { if (bar) bar.remove(); return; }
+
+    var orig = origRow();
+    if (orig) orig.classList.add('yv-hide');
+
+    if (!bar || bar.getAttribute('data-vid') !== vid) {
+      if (bar) bar.remove();
+      if (!orig) return;
+      var row = orig.parentElement;
+      if (!row || !row.parentNode) return;
+      bar = build(vid);
+      row.parentNode.insertBefore(bar, row.nextSibling);
+      try { YV.votes(vid); } catch (e) {}
+    }
+    sync();
+
+    // watch history: once the video has really started playing
+    var v = document.querySelector('video');
+    if (v && !v.paused && v.currentTime > 3 && window.__yvHist !== vid) {
+      window.__yvHist = vid;
+      var inf = info();
+      try { YV.hist(vid, inf[0], inf[1]); } catch (e) {}
+    }
+  }
+  setInterval(tick, 1000);
 })();
 
 // ---------- background playback: media notification ----------
