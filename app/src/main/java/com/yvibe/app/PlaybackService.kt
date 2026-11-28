@@ -58,8 +58,6 @@ class PlaybackService : Service() {
     private var art: Bitmap? = null
     private var artUrl = ""
     private var wake: PowerManager.WakeLock? = null
-    private var everFg = false
-    private var isFg = false
 
     override fun onCreate() {
         super.onCreate()
@@ -88,6 +86,9 @@ class PlaybackService : Service() {
         val a = intent?.action
         if (a == null) {
             render(last ?: State("YVIBE", "", "", false, 0, 0))
+        } else if (a == "close") {
+            controller?.invoke("close", 0)
+            stopSelf()
         } else {
             controller?.invoke(a, 0)
         }
@@ -122,20 +123,10 @@ class PlaybackService : Service() {
         )
 
         val n = build(s)
-        if (s.playing || !everFg) {
-            if (Build.VERSION.SDK_INT >= 29) {
-                startForeground(ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
-            } else {
-                startForeground(ID, n)
-            }
-            everFg = true
-            isFg = true
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
         } else {
-            if (isFg) {
-                stopForeground(STOP_FOREGROUND_DETACH)
-                isFg = false
-            }
-            getSystemService(NotificationManager::class.java).notify(ID, n)
+            startForeground(ID, n)
         }
         if (s.playing) wake?.acquire(6 * 60 * 60 * 1000L) else if (wake?.isHeld == true) wake?.release()
     }
