@@ -205,6 +205,11 @@ class PlaybackService : Service() {
         }.start()
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        stopSelf()
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
@@ -212,6 +217,7 @@ class PlaybackService : Service() {
         if (wake?.isHeld == true) wake?.release()
         session.release()
         stopForeground(STOP_FOREGROUND_REMOVE)
+        getSystemService(NotificationManager::class.java).cancel(ID)   // also removes a paused (detached) one
         super.onDestroy()
     }
 }
