@@ -464,8 +464,14 @@ class MainActivity : AppCompatActivity() {
         web.saveState(outState)
     }
 
+    override fun onStart() {
+        super.onStart()
+        if (::web.isInitialized) web.evaluateJavascript("window.__yvBg=false;", null)
+    }
+
     override fun onStop() {
         super.onStop()
+        web.evaluateJavascript("window.__yvBg=true;", null)
         // keep the page (and its video) running while the app is in the background
         web.onResume()
         web.resumeTimers()
@@ -961,6 +967,7 @@ class MainActivity : AppCompatActivity() {
   if (window.__yvMedia) return;
   window.__yvMedia = true;
   var lastKey = '';
+  var offCount = 0;
 
   function vid() { return document.querySelector('video'); }
 
@@ -976,6 +983,19 @@ class MainActivity : AppCompatActivity() {
       }
     } catch (e) {}
     if (!t) t = (document.title || '').split(' - YouTube')[0];
+    if (!a) {
+      try {
+        var ch = document.querySelector('ytm-slim-owner-renderer a[href^="/@"], .slim-owner-channel-name, ytm-slim-owner-renderer .yt-core-attributed-string');
+        if (ch) a = (ch.textContent || '').trim();
+      } catch (e) {}
+    }
+    if (!art) {
+      var id = '';
+      var q = location.search.match(/[?&]v=([^&]+)/);
+      if (q) id = q[1];
+      else { var sm = location.pathname.match(/\/shorts\/([^/?]+)/); if (sm) id = sm[1]; }
+      if (id) art = 'https://i.ytimg.com/vi/' + id + '/hqdefault.jpg';
+    }
     return [t, a, art];
   }
 
@@ -985,9 +1005,11 @@ class MainActivity : AppCompatActivity() {
     var on = (p.indexOf('/watch') === 0 || p.indexOf('/shorts') === 0) &&
              v && v.readyState > 0 && isFinite(v.duration) && v.duration > 0;
     if (!on) {
-      if (window.__yvOn) { window.__yvOn = false; lastKey = ''; try { YV.mediaEnd(); } catch (e) {} }
+      // switching to the next video briefly looks like "no video": wait before closing the notification
+      if (window.__yvOn && ++offCount >= 8) { window.__yvOn = false; lastKey = ''; try { YV.mediaEnd(); } catch (e) {} }
       return;
     }
+    offCount = 0;
     if (document.querySelector('.html5-video-player.ad-showing')) return;
     var m = meta();
     var playing = !v.paused && !v.ended;
@@ -999,7 +1021,19 @@ class MainActivity : AppCompatActivity() {
   }
 
   ['play', 'pause', 'seeked', 'loadedmetadata', 'ended'].forEach(function (n) {
-    document.addEventListener(n, function () { setTimeout(function () { report(n === 'seeked'); }, 50); }, true);
+    document.addEventListener(n, function (e) {
+      // the page paused the video by itself while the app is in the background: start it again
+      if (n === 'pause' && window.__yvBg && !window.__yvUserPause) {
+        var pv = e.target;
+        if (pv && pv.tagName === 'VIDEO' && !pv.ended) {
+          setTimeout(function () {
+            if (window.__yvBg && !window.__yvUserPause) { try { pv.play(); } catch (x) {} }
+          }, 80);
+          return;
+        }
+      }
+      setTimeout(function () { report(n === 'seeked'); }, 50);
+    }, true);
   });
   setInterval(function () { report(false); }, 1000);
 
@@ -1017,8 +1051,9 @@ class MainActivity : AppCompatActivity() {
   window.__yvCtl = function (a, arg) {
     var v = vid();
     if (!v) return;
+    if (a !== 'pause') window.__yvUserPause = false;
     if (a === 'play') { v.play(); }
-    else if (a === 'pause') { v.pause(); }
+    else if (a === 'pause') { window.__yvUserPause = true; v.pause(); }
     else if (a === 'seek') { v.currentTime = arg / 1000; }
     else if (a === 'next') {
       var b = document.querySelector('.ytp-next-button, .player-controls-middle-next, button[aria-label="Next video"]');
