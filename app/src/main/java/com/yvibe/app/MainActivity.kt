@@ -1,6 +1,9 @@
 package com.yvibe.app
 
+import android.Manifest
 import android.annotation.SuppressLint
+import android.content.pm.PackageManager
+import android.os.Build
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -102,13 +105,24 @@ class MainActivity : AppCompatActivity() {
         setupTabs()
         setupWebView()
 
+        // media notification buttons -> the page's video
+        PlaybackService.controller = { action, arg ->
+            runOnUiThread {
+                web.evaluateJavascript("window.__yvCtl&&window.__yvCtl('" + action + "'," + arg + ");", null)
+            }
+        }
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 11)
+        }
+
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 when {
                     customView != null -> hideCustomView()
                     searchRow.visibility == View.VISIBLE -> closeSearch()
                     web.canGoBack() -> web.goBack()
-                    else -> finish()
+                    else -> if (PlaybackService.playing) moveTaskToBack(true) else finish()
                 }
             }
         })
@@ -303,6 +317,19 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun media(title: String, artist: String, art: String, playing: Boolean, pos: Double, dur: Double) {
+            PlaybackService.push(
+                applicationContext,
+                PlaybackService.State(title, artist, art, playing, pos.toLong(), dur.toLong())
+            )
+        }
+
+        @JavascriptInterface
+        fun mediaEnd() {
+            PlaybackService.stop(applicationContext)
+        }
+
+        @JavascriptInterface
         fun shorts(on: Boolean) {
             runOnUiThread { setShortsMode(on) }
         }
@@ -415,6 +442,7 @@ class MainActivity : AppCompatActivity() {
     /** CSS to hide the website's own top bar / bottom bar (we draw native ones). */
     /** Hides the site's own bars. Called early and often so they never flash on screen. */
     private fun injectCss(view: WebView) {
+        view.evaluateJavascript(VIS_JS, null)
         val url = view.url ?: return
         if (!url.startsWith("http") || url == START_URL) return
         val css = JSONObject.quote(HIDE_SITE_BARS_CSS)
@@ -436,12 +464,39 @@ class MainActivity : AppCompatActivity() {
         web.saveState(outState)
     }
 
+    override fun onStop() {
+        super.onStop()
+        // keep the page (and its video) running while the app is in the background
+        web.onResume()
+        web.resumeTimers()
+    }
+
     override fun onDestroy() {
+        PlaybackService.controller = null
+        PlaybackService.stop(applicationContext)
         web.destroy()
         super.onDestroy()
     }
 
     companion object {
+        /** Makes the page believe it is always visible, so the video is not paused in the background. */
+        const val VIS_JS = """
+(function () {
+  if (window.__yvVis) return;
+  window.__yvVis = true;
+  try {
+    Object.defineProperty(document, 'hidden', { configurable: true, get: function () { return false; } });
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: function () { return 'visible'; } });
+    Object.defineProperty(document, 'webkitHidden', { configurable: true, get: function () { return false; } });
+    Object.defineProperty(document, 'webkitVisibilityState', { configurable: true, get: function () { return 'visible'; } });
+  } catch (e) {}
+  ['visibilitychange', 'webkitvisibilitychange'].forEach(function (n) {
+    document.addEventListener(n, function (e) { e.stopImmediatePropagation(); }, true);
+    window.addEventListener(n, function (e) { e.stopImmediatePropagation(); }, true);
+  });
+})();
+"""
+
         const val LOGO_URL = "https://yvibe.local/logo.png"
 
         const val WELCOME_HTML = """
@@ -899,6 +954,85 @@ class MainActivity : AppCompatActivity() {
     }
   }
   setInterval(skin, 600);
+})();
+
+// ---------- background playback: media notification ----------
+(function () {
+  if (window.__yvMedia) return;
+  window.__yvMedia = true;
+  var lastKey = '';
+
+  function vid() { return document.querySelector('video'); }
+
+  function meta() {
+    var t = '', a = '', art = '';
+    try {
+      var m = navigator.mediaSession && navigator.mediaSession.metadata;
+      if (m) {
+        t = m.title || '';
+        a = m.artist || '';
+        var im = m.artwork;
+        if (im && im.length) art = im[im.length - 1].src || '';
+      }
+    } catch (e) {}
+    if (!t) t = (document.title || '').split(' - YouTube')[0];
+    return [t, a, art];
+  }
+
+  function report(force) {
+    var p = location.pathname;
+    var v = vid();
+    var on = (p.indexOf('/watch') === 0 || p.indexOf('/shorts') === 0) &&
+             v && v.readyState > 0 && isFinite(v.duration) && v.duration > 0;
+    if (!on) {
+      if (window.__yvOn) { window.__yvOn = false; lastKey = ''; try { YV.mediaEnd(); } catch (e) {} }
+      return;
+    }
+    if (document.querySelector('.html5-video-player.ad-showing')) return;
+    var m = meta();
+    var playing = !v.paused && !v.ended;
+    var key = m[0] + '|' + m[1] + '|' + m[2] + '|' + playing;
+    if (!force && key === lastKey) return;
+    lastKey = key;
+    window.__yvOn = true;
+    try { YV.media(m[0], m[1], m[2], playing, v.currentTime * 1000, v.duration * 1000); } catch (e) {}
+  }
+
+  ['play', 'pause', 'seeked', 'loadedmetadata', 'ended'].forEach(function (n) {
+    document.addEventListener(n, function () { setTimeout(function () { report(n === 'seeked'); }, 50); }, true);
+  });
+  setInterval(function () { report(false); }, 1000);
+
+  function nextLink() {
+    var cur = location.search;
+    var as = document.querySelectorAll('a[href^="/watch?v="]');
+    for (var i = 0; i < as.length; i++) {
+      if (as[i].closest('.html5-video-player, #player, ytm-player')) continue;
+      if (cur.indexOf(as[i].getAttribute('href').split('&')[0].replace('/watch', '')) >= 0) continue;
+      return as[i];
+    }
+    return null;
+  }
+
+  window.__yvCtl = function (a, arg) {
+    var v = vid();
+    if (!v) return;
+    if (a === 'play') { v.play(); }
+    else if (a === 'pause') { v.pause(); }
+    else if (a === 'seek') { v.currentTime = arg / 1000; }
+    else if (a === 'next') {
+      var b = document.querySelector('.ytp-next-button, .player-controls-middle-next, button[aria-label="Next video"]');
+      if (b) b.click();
+      else { var l = nextLink(); if (l) l.click(); }
+    } else if (a === 'prev') {
+      if (v.currentTime > 5) { v.currentTime = 0; }
+      else {
+        var pb = document.querySelector('.ytp-prev-button, button[aria-label="Previous video"]');
+        if (pb) pb.click(); else v.currentTime = 0;
+      }
+    }
+    setTimeout(function () { report(true); }, 200);
+  };
 })();
 
 // ---------- ads ----------
