@@ -274,7 +274,7 @@ class MainActivity : AppCompatActivity() {
     private fun setupTabs() {
         tabs += tab("Home", BASE, R.drawable.ic_home, R.drawable.ic_home_f)
         tabs += tab("Shorts", "$BASE/shorts", R.drawable.ic_shorts, R.drawable.ic_shorts_f)
-        tabs += tab("Saved", LIB_URL, R.drawable.ic_saved, R.drawable.ic_saved_f)
+        tabs += tab("Subs", LIB_URL, R.drawable.ic_saved, R.drawable.ic_saved_f)
         tabs += tab("You", "$BASE/feed/library", R.drawable.ic_you, R.drawable.ic_you_f)
         tabs.forEachIndexed { i, t ->
             t.box.setOnClickListener {
