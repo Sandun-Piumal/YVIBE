@@ -108,6 +108,11 @@ class MainActivity : AppCompatActivity() {
         // media notification buttons -> the page's video
         PlaybackService.controller = { action, arg ->
             runOnUiThread {
+                if (action == "close") {
+                    web.evaluateJavascript("window.__yvCtl&&window.__yvCtl('pause',0);", null)
+                    finishAndRemoveTask()
+                    return@runOnUiThread
+                }
                 web.evaluateJavascript("window.__yvCtl&&window.__yvCtl('" + action + "'," + arg + ");", null)
             }
         }
@@ -464,9 +469,14 @@ class MainActivity : AppCompatActivity() {
         web.saveState(outState)
     }
 
-    override fun onStart() {
-        super.onStart()
+    override fun onResume() {
+        super.onResume()
         if (::web.isInitialized) web.evaluateJavascript("window.__yvBg=false;", null)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        if (::web.isInitialized) web.evaluateJavascript("window.__yvBg=true;", null)
     }
 
     override fun onStop() {
@@ -496,6 +506,11 @@ class MainActivity : AppCompatActivity() {
     Object.defineProperty(document, 'webkitHidden', { configurable: true, get: function () { return false; } });
     Object.defineProperty(document, 'webkitVisibilityState', { configurable: true, get: function () { return 'visible'; } });
   } catch (e) {}
+  try { document.hasFocus = function () { return true; }; } catch (e) {}
+  window.addEventListener('blur', function (e) { if (e.target === window) e.stopImmediatePropagation(); }, true);
+  ['freeze', 'pagehide'].forEach(function (n) {
+    window.addEventListener(n, function (e) { e.stopImmediatePropagation(); }, true);
+  });
   ['visibilitychange', 'webkitvisibilitychange'].forEach(function (n) {
     document.addEventListener(n, function (e) { e.stopImmediatePropagation(); }, true);
     window.addEventListener(n, function (e) { e.stopImmediatePropagation(); }, true);
@@ -968,6 +983,9 @@ class MainActivity : AppCompatActivity() {
   window.__yvMedia = true;
   var lastKey = '';
   var offCount = 0;
+  ['touchstart', 'click'].forEach(function (n) {
+    document.addEventListener(n, function () { window.__yvTouch = Date.now(); }, true);
+  });
 
   function vid() { return document.querySelector('video'); }
 
@@ -1004,6 +1022,8 @@ class MainActivity : AppCompatActivity() {
     var v = vid();
     var on = (p.indexOf('/watch') === 0 || p.indexOf('/shorts') === 0) &&
              v && v.readyState > 0 && isFinite(v.duration) && v.duration > 0;
+    var onPath = (p.indexOf('/watch') === 0 || p.indexOf('/shorts') === 0);
+    if (onPath && !on) return;     // next video is still loading: keep the notification
     if (!on) {
       // switching to the next video briefly looks like "no video": wait before closing the notification
       if (window.__yvOn && ++offCount >= 8) { window.__yvOn = false; lastKey = ''; try { YV.mediaEnd(); } catch (e) {} }
@@ -1023,7 +1043,7 @@ class MainActivity : AppCompatActivity() {
   ['play', 'pause', 'seeked', 'loadedmetadata', 'ended'].forEach(function (n) {
     document.addEventListener(n, function (e) {
       // the page paused the video by itself while the app is in the background: start it again
-      if (n === 'pause' && window.__yvBg && !window.__yvUserPause) {
+      if (n === 'pause' && window.__yvBg && !window.__yvUserPause && Date.now() - (window.__yvTouch || 0) > 1500) {
         var pv = e.target;
         if (pv && pv.tagName === 'VIDEO' && !pv.ended) {
           setTimeout(function () {
