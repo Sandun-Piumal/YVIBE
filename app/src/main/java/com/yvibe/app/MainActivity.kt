@@ -36,6 +36,8 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 
@@ -363,6 +365,13 @@ class MainActivity : AppCompatActivity() {
 
         web.addJavascriptInterface(CropBridge(), "YV")
 
+        // run the "always visible" script before the page's own scripts, so YouTube never sees the app go to the background
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            WebViewCompat.addDocumentStartJavaScript(
+                web, VIS_JS, setOf("https://m.youtube.com", "https://www.youtube.com", "https://youtube.com")
+            )
+        }
+
         web.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                 progress.visibility = View.VISIBLE
@@ -500,6 +509,15 @@ class MainActivity : AppCompatActivity() {
 (function () {
   if (window.__yvVis) return;
   window.__yvVis = true;
+  try {
+    var dp = Document.prototype;
+    ['hidden', 'webkitHidden'].forEach(function (n) {
+      Object.defineProperty(dp, n, { configurable: true, get: function () { return false; } });
+    });
+    ['visibilityState', 'webkitVisibilityState'].forEach(function (n) {
+      Object.defineProperty(dp, n, { configurable: true, get: function () { return 'visible'; } });
+    });
+  } catch (e) {}
   try {
     Object.defineProperty(document, 'hidden', { configurable: true, get: function () { return false; } });
     Object.defineProperty(document, 'visibilityState', { configurable: true, get: function () { return 'visible'; } });
