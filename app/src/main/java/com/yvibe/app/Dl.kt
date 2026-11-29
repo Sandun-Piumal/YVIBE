@@ -155,6 +155,15 @@ class Dl(private val act: Activity, private val inset: Int) {
                 return null
             }
 
+            // the watch page is replaced by an empty page on the same origin (same cookies, no heavy YouTube scripts)
+            if (request.isForMainFrame && url.contains("m.youtube.com/watch")) {
+                return WebResourceResponse(
+                    "text/html", "utf-8", 200, "OK",
+                    mapOf("Cache-Control" to "no-store"),
+                    ByteArrayInputStream("<!DOCTYPE html><html><head><meta charset=\"utf-8\"></head><body></body></html>".toByteArray())
+                )
+            }
+
             // the YouTube page itself: removed the security-policy rules so the script can load its libraries
             if (request.isForMainFrame && (url.contains("m.youtube.com") || url.contains("www.youtube.com"))) {
                 try {
