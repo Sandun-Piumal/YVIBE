@@ -155,13 +155,15 @@ class Dl(private val act: Activity, private val inset: Int) {
                 return null
             }
 
-            // the watch page is replaced by an empty page on the same origin (same cookies, no heavy YouTube scripts)
-            if (request.isForMainFrame && url.contains("m.youtube.com/watch")) {
-                return WebResourceResponse(
-                    "text/html", "utf-8", 200, "OK",
-                    mapOf("Cache-Control" to "no-store"),
-                    ByteArrayInputStream("<!DOCTYPE html><html><head><meta charset=\"utf-8\"></head><body></body></html>".toByteArray())
-                )
+            // images and ads are not needed here - skip them so the page loads faster
+            if (!request.isForMainFrame) {
+                val h = request.url.host ?: ""
+                if (h.endsWith("ytimg.com") || h.endsWith("ggpht.com") || h.contains("doubleclick") ||
+                    h.contains("googleads") || h.contains("googlesyndication") || url.contains("/pagead/") ||
+                    url.contains("/api/stats/ads") || url.contains("/ptracking")
+                ) {
+                    return WebResourceResponse("text/plain", "utf-8", 204, "No Content", mapOf("Access-Control-Allow-Origin" to "*"), ByteArrayInputStream(ByteArray(0)))
+                }
             }
 
             // the YouTube page itself: removed the security-policy rules so the script can load its libraries
