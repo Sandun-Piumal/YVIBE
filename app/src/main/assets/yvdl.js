@@ -64,16 +64,22 @@ if (window.location.pathname.indexOf("shorts") > -1) {
 if (!videoId) { window.Android?.showToast?.('No video ID found in URL.'); return; }
 
 // Imports
-const { Innertube, Platform, Constants,IRawResponse } = await import(
-'https://cdn.jsdelivr.net/npm/youtubei.js@18.0.0/bundle/browser.min.js'
-);
-const { SabrStream } = await import('https://esm.sh/googlevideo@4.1.1/sabr-stream');
-const { buildSabrFormat , EnabledTrackTypes } = await import('https://esm.sh/googlevideo@4.1.1/utils');
-
-const { BotGuardClient, getChallenge } = await import('https://esm.sh/bgutils-js@4.0.3/botguard');
-const { WebPoSignalOutput } = await import('https://esm.sh/bgutils-js@4.0.3/shared-types');
-const { buildURL, getHeaders, USER_AGENT, parseLooseJSON } = await import('https://esm.sh/bgutils-js@4.0.3/utils');
-const { WebPoMinter } = await import('https://esm.sh/bgutils-js@4.0.3/webpo');
+const [yti, gv1, gv2, bg1, bg2, bg3, bg4] = await Promise.all([
+  import('https://cdn.jsdelivr.net/npm/youtubei.js@18.0.0/bundle/browser.min.js'),
+  import('https://esm.sh/googlevideo@4.1.1/sabr-stream'),
+  import('https://esm.sh/googlevideo@4.1.1/utils'),
+  import('https://esm.sh/bgutils-js@4.0.3/botguard'),
+  import('https://esm.sh/bgutils-js@4.0.3/shared-types'),
+  import('https://esm.sh/bgutils-js@4.0.3/utils'),
+  import('https://esm.sh/bgutils-js@4.0.3/webpo')
+]);
+const { Innertube, Platform, Constants, IRawResponse } = yti;
+const { SabrStream } = gv1;
+const { buildSabrFormat, EnabledTrackTypes } = gv2;
+const { BotGuardClient, getChallenge } = bg1;
+const { WebPoSignalOutput } = bg2;
+const { buildURL, getHeaders, USER_AGENT, parseLooseJSON } = bg3;
+const { WebPoMinter } = bg4;
 
 
 
@@ -218,7 +224,7 @@ return null;
 }
 }
 
-const fullTokenPromise =await generateFullPoToken();
+const fullTokenPromise = generateFullPoToken();   // runs in the background, only needed when the download starts
 
 const info = await yt.getBasicInfo(videoId, { client: 'WEB' });
 
