@@ -63,6 +63,9 @@ if (window.location.pathname.indexOf("shorts") > -1) {
 }
 if (!videoId) { window.Android?.showToast?.('No video ID found in URL.'); return; }
 
+const __t0 = Date.now();
+const __st = (m) => { try { window.Android.dlStage(m + ' (' + Math.round((Date.now()-__t0)/1000) + 's)'); } catch(e){} };
+__st('Loading libraries');
 // Imports
 const [yti, gv1, gv2, bg1, bg2, bg3, bg4] = await Promise.all([
   import('https://cdn.jsdelivr.net/npm/youtubei.js@18.0.0/bundle/browser.min.js'),
@@ -73,6 +76,7 @@ const [yti, gv1, gv2, bg1, bg2, bg3, bg4] = await Promise.all([
   import('https://esm.sh/bgutils-js@4.0.3/utils'),
   import('https://esm.sh/bgutils-js@4.0.3/webpo')
 ]);
+__st('Libraries loaded');
 const { Innertube, Platform, Constants, IRawResponse } = yti;
 const { SabrStream } = gv1;
 const { buildSabrFormat, EnabledTrackTypes } = gv2;
@@ -142,6 +146,7 @@ return new Function(`${data.output}\nreturn { ${props.join(', ')} }`)();
 // Create Innertube (WEB Client Setup & Proxy)
 const cookies = window.Android?.getAllCookies?.('https://www.youtube.com') ?? '';
 
+__st('Starting YouTube session');
 const yt = await Innertube.create({
 cookie: cookies,
 retrieve_player: true,
@@ -226,7 +231,9 @@ return null;
 
 const fullTokenPromise = generateFullPoToken();   // runs in the background, only needed when the download starts
 
+__st('Reading video info');
 const info = await yt.getBasicInfo(videoId, { client: 'WEB' });
+__st('Video info received');
 
  
 const player = yt.session.player;
