@@ -4,6 +4,8 @@
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowBackground">@color/lavender</item>
         <item name="android:windowLightStatusBar" tools:targetApi="m">false</item>
+        <!-- we draw our own dark look; stop the phone from darkening it a second time -->
+        <item name="android:forceDarkAllowed" tools:targetApi="q">false</item>
     </style>
     <!-- Launch theme: lavender + logo, swapped to Theme.YVIBE in onCreate -->
     <style name="Theme.YVIBE.Splash" parent="Theme.YVIBE">
