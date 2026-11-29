@@ -474,6 +474,42 @@ class MainActivity : AppCompatActivity() {
 
 
     // ---------- mini player: back from a playing video keeps it playing in a small movable window ----------
+    private val MINI_ON_JS = """
+(function () {
+  var v = document.querySelector('video');
+  if (!v) return;
+  var st = document.getElementById('yv-mini-css');
+  if (!st) { st = document.createElement('style'); st.id = 'yv-mini-css'; (document.head || document.documentElement).appendChild(st); }
+  st.textContent =
+    'html.yv-mini,body.yv-mini{background:#000!important;overflow:hidden!important}' +
+    'body.yv-mini *{visibility:hidden!important}' +
+    'body.yv-mini video{visibility:visible!important;position:fixed!important;left:0!important;top:0!important;' +
+    'width:100vw!important;height:100vh!important;object-fit:contain!important;background:#000!important;z-index:2147483647!important}';
+  window.__yvAnc = [];
+  for (var e = v.parentElement; e && e !== document.documentElement; e = e.parentElement) {
+    window.__yvAnc.push([e, e.getAttribute('style')]);
+    e.style.setProperty('transform', 'none', 'important');
+    e.style.setProperty('contain', 'none', 'important');
+    e.style.setProperty('filter', 'none', 'important');
+    e.style.setProperty('overflow', 'visible', 'important');
+  }
+  document.documentElement.classList.add('yv-mini');
+  document.body.classList.add('yv-mini');
+  window.__yvMini = function (on) {
+    if (on) return;
+    document.documentElement.classList.remove('yv-mini');
+    document.body.classList.remove('yv-mini');
+    var s2 = document.getElementById('yv-mini-css'); if (s2) s2.remove();
+    (window.__yvAnc || []).forEach(function (a) {
+      if (a[1] === null) a[0].removeAttribute('style'); else a[0].setAttribute('style', a[1]);
+    });
+    window.__yvAnc = [];
+    window.dispatchEvent(new Event('resize'));
+  };
+  window.dispatchEvent(new Event('resize'));
+})();
+"""
+
     private var miniWeb: WebView? = null
     private var miniBox: FrameLayout? = null
     private var miniBridge: CropBridge? = null
@@ -518,12 +554,15 @@ class MainActivity : AppCompatActivity() {
             }
         }
         box.clipToOutline = true
+        // only the video: everything else on the page is hidden, the page is made 16:9 and scaled down
+        val vh = ow * 9 / 16
+        old.evaluateJavascript(MINI_ON_JS, null)
         old.pivotX = 0f
         old.pivotY = 0f
         old.scaleX = s
         old.scaleY = s
-        old.translationY = -miniCrop * s
-        box.addView(old, FrameLayout.LayoutParams(ow, oh))
+        old.translationY = 0f
+        box.addView(old, FrameLayout.LayoutParams(ow, vh))
 
         // controls (like the official player): tap shows them, they hide again after a few seconds
         val ctl = FrameLayout(this)
@@ -547,17 +586,11 @@ class MainActivity : AppCompatActivity() {
         }
         icon(R.drawable.ic_mini_expand, 36, Gravity.TOP or Gravity.START, dp(2), dp(2)) { expandMini() }
         icon(R.drawable.ic_mini_close, 36, Gravity.TOP or Gravity.END, dp(2), dp(2)) { closeMini(true) }
-        icon(R.drawable.ic_prev, 40, Gravity.CENTER, dp(-80), 0) {
-            miniWeb?.evaluateJavascript("window.__yvCtl&&window.__yvCtl('prev',0);", null)
-        }
         val pp = icon(if (PlaybackService.playing) R.drawable.ic_pause else R.drawable.ic_play, 48, Gravity.CENTER, 0, 0) {}
         pp.setOnClickListener {
             showCtl()
             miniWeb?.evaluateJavascript("(function(){var v=document.querySelector('video');if(v){v.paused?v.play():v.pause();}})();", null)
             pp.postDelayed({ pp.setImageResource(if (PlaybackService.playing) R.drawable.ic_pause else R.drawable.ic_play) }, 400)
-        }
-        icon(R.drawable.ic_next, 40, Gravity.CENTER, dp(80), 0) {
-            miniWeb?.evaluateJavascript("window.__yvCtl&&window.__yvCtl('next',0);", null)
         }
 
         // drag anywhere; a plain tap shows / hides the controls
@@ -612,6 +645,7 @@ class MainActivity : AppCompatActivity() {
         miniBox = null
         container.removeView(cur)
         try { cur.stopLoading(); cur.destroy() } catch (e: Exception) {}
+        m.evaluateJavascript("window.__yvMini&&window.__yvMini(false);", null)
         m.scaleX = 1f
         m.scaleY = 1f
         m.translationY = -miniCrop.toFloat()
