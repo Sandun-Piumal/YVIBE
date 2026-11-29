@@ -553,11 +553,19 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun setTheme(m: String) {
-            getSharedPreferences("yvibe", MODE_PRIVATE).edit().putString("theme", m).apply()
+            val changed = themeName() != m
+            getSharedPreferences("yvibe", MODE_PRIVATE).edit().putString("theme", m).commit()
+            if (!changed) return
             runOnUiThread {
-                applyWebDark(web)
-                AppCompatDelegate.setDefaultNightMode(themeMode())   // restarts the screen when the look changes
-                web.reload()
+                // full restart so every screen, page and colour is rebuilt in the new look
+                val i = packageManager.getLaunchIntentForPackage(packageName)
+                i?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                web.postDelayed({
+                    try { PlaybackService.instance?.stopSelf() } catch (e: Exception) {}
+                    if (i != null) startActivity(i)
+                    finishAffinity()
+                    Runtime.getRuntime().exit(0)
+                }, 250)
             }
         }
 
@@ -2251,46 +2259,6 @@ document.getElementById('app').onclick = function (e) {
     } else bad = 0;
     try { sync(); } catch (e) {}
   }
-
-  // TEMP diagnostics: shown only when the bar is not visible after a while
-  var noBarSince = 0;
-  function r1(el) { var r = el.getBoundingClientRect(); return Math.round(r.top) + ',' + Math.round(r.height) + 'h'; }
-  function desc(el) {
-    var c = getComputedStyle(el);
-    return el.tagName.toLowerCase() + (el.className && typeof el.className === 'string' ? '.' + el.className.split(' ')[0] : '') +
-      ' [' + c.display + ' ' + r1(el) + (c.overflow !== 'visible' ? ' ov' : '') + (c.visibility !== 'visible' ? ' vis' : '') + ']';
-  }
-  function diag() {
-    var vid = vidId();
-    var bar = document.querySelector('.yv-acts:not(.yv-pacts)');
-    if (!vid) { noBarSince = 0; var o0 = document.getElementById('yv-diag'); if (o0) o0.remove(); return; }
-    var ok = bar && bar.isConnected && shown(bar);
-    if (ok) { noBarSince = 0; var o1 = document.getElementById('yv-diag'); if (o1) o1.remove(); return; }
-    if (!noBarSince) noBarSince = Date.now();
-    if (Date.now() - noBarSince < 7000 || document.getElementById('yv-diag')) return;
-    var L = [];
-    L.push('YV DIAG (tap to close)');
-    var box = document.querySelector('.slim-video-action-bar-actions');
-    L.push('box: ' + (box ? desc(box) : 'none'));
-    L.push('owner: ' + (document.querySelector('ytm-slim-owner-renderer') ? 'yes' : 'none') +
-      ' meta: ' + (document.querySelector('ytm-slim-video-metadata-section-renderer') ? 'yes' : 'none') +
-      ' info: ' + (document.querySelector('ytm-slim-video-information-renderer') ? 'yes' : 'none'));
-    L.push('bar: ' + (bar ? (bar.isConnected ? 'in dom ' + r1(bar) : 'detached') : 'none') + ' tries=' + tries);
-    var e = bar ? bar.parentElement : null;
-    for (var i = 0; i < 5 && e; i++, e = e.parentElement) L.push('  up' + i + ': ' + desc(e));
-    var w = document.querySelector('ytm-watch, ytm-single-column-watch-next-results-renderer');
-    if (w) {
-      var ch = w.children;
-      for (var k = 0; k < ch.length && k < 8; k++) L.push('w' + k + ': ' + desc(ch[k]));
-    }
-    var o = document.createElement('div');
-    o.id = 'yv-diag';
-    o.style.cssText = 'position:fixed;left:6px;right:6px;bottom:90px;z-index:2147483647;background:#000c;color:#0f0;font:10px monospace;padding:6px;white-space:pre-wrap;border-radius:8px;';
-    o.textContent = L.join('\n');
-    o.addEventListener('click', function () { o.remove(); noBarSince = Date.now() + 600000; });
-    document.body.appendChild(o);
-  }
-  setInterval(function () { try { diag(); } catch (e) {} }, 1500);
 
   // watch history: once the video has really started playing
   function history() {
