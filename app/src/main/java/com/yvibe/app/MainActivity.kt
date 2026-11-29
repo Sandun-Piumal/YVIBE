@@ -2195,51 +2195,102 @@ document.getElementById('app').onclick = function (e) {
     return null;
   }
 
-  function anchorFor(box) {
-    if (box) return box;
-    var l = find(RE_LIKE);
-    var a = l ? wide(l) : null;
-    if (a) return a;
+  var PLAYER = 'ytm-player, #player, .player-container, #player-container-id, .html5-video-player, ytm-custom-control';
+  var tries = 0, bad = 0, lastVid = '';
+
+  // places we can put the bar, best first; each one is tried until the bar is really visible
+  function anchors() {
+    var out = [];
+    var box = document.querySelector('.slim-video-action-bar-actions');
+    if (box) out.push(box);
     var ow = document.querySelector('ytm-slim-owner-renderer');
-    a = ow ? wide(ow) : null;
-    if (a) return a;
+    if (ow && !ow.closest(PLAYER)) { var w = wide(ow); if (w) out.push(w); out.push(ow); }
     var m = document.querySelector('ytm-slim-video-metadata-section-renderer, ytm-slim-video-information-renderer');
-    if (m) return m;
-    var w = document.querySelector('ytm-watch, #player-control-container, ytm-player');
-    return w || null;
+    if (m && !m.closest(PLAYER)) out.push(m);
+    var r = document.querySelector('ytm-slim-video-action-bar-renderer');
+    if (r) out.push(r);
+    return out;
   }
 
-  var hidTicks = 0;
+  function shown(bar) {
+    var r = bar.getBoundingClientRect();
+    if (r.height < 20 || r.width < 100) return false;
+    if (r.bottom < 0 || r.top > window.innerHeight) return true;   // scrolled away: cannot judge
+    var y = Math.min(Math.max(r.top + r.height / 2, 1), window.innerHeight - 1);
+    var e = document.elementFromPoint(r.left + 40, y);
+    return !!(e && (bar === e || bar.contains(e)));
+  }
+
+  function place(bar, vid) {
+    var list = anchors();
+    if (!list.length) return false;
+    var a = list[tries % list.length];
+    if (!a.parentNode) return false;
+    a.parentNode.insertBefore(bar, a.nextSibling);
+    return true;
+  }
+
   function tick() {
     var vid = vidId();
-    var bar = document.querySelector('.yv-acts');
+    var bar = document.querySelector('.yv-acts:not(.yv-pacts)');
     if (!vid) {
       if (bar) bar.remove();
       return;
     }
-
-    var box = document.querySelector('.slim-video-action-bar-actions');
+    if (vid !== lastVid) { lastVid = vid; tries = 0; bad = 0; }
     try { hideOriginals(); hideMore(); } catch (e) {}
 
     if (!bar || !bar.isConnected || bar.getAttribute('data-vid') !== vid) {
       if (bar) bar.remove();
-      var anchor = anchorFor(box);
-      if (!anchor || !anchor.parentNode) return;
       bar = build(vid);
-      anchor.parentNode.insertBefore(bar, anchor.nextSibling);
+      if (!place(bar, vid)) return;
+      bad = 0;
       try { YV.votes(vid); } catch (e) {}
-    }
-    // inserted but not visible (hidden by a parent)? move it to a safer spot
-    if (bar && bar.isConnected && bar.getBoundingClientRect().height < 4) {
-      if (++hidTicks > 2) {
-        hidTicks = 0;
-        var ow2 = document.querySelector('ytm-slim-owner-renderer');
-        var t = ow2 ? wide(ow2) : null;
-        if (t && t.parentNode && t.nextSibling !== bar) t.parentNode.insertBefore(bar, t.nextSibling);
-      }
-    } else hidTicks = 0;
+    } else if (!shown(bar) || bar.closest(PLAYER)) {
+      if (++bad >= 2) { bad = 0; tries++; place(bar, vid); }
+    } else bad = 0;
     try { sync(); } catch (e) {}
   }
+
+  // TEMP diagnostics: shown only when the bar is not visible after a while
+  var noBarSince = 0;
+  function r1(el) { var r = el.getBoundingClientRect(); return Math.round(r.top) + ',' + Math.round(r.height) + 'h'; }
+  function desc(el) {
+    var c = getComputedStyle(el);
+    return el.tagName.toLowerCase() + (el.className && typeof el.className === 'string' ? '.' + el.className.split(' ')[0] : '') +
+      ' [' + c.display + ' ' + r1(el) + (c.overflow !== 'visible' ? ' ov' : '') + (c.visibility !== 'visible' ? ' vis' : '') + ']';
+  }
+  function diag() {
+    var vid = vidId();
+    var bar = document.querySelector('.yv-acts:not(.yv-pacts)');
+    if (!vid) { noBarSince = 0; var o0 = document.getElementById('yv-diag'); if (o0) o0.remove(); return; }
+    var ok = bar && bar.isConnected && shown(bar);
+    if (ok) { noBarSince = 0; var o1 = document.getElementById('yv-diag'); if (o1) o1.remove(); return; }
+    if (!noBarSince) noBarSince = Date.now();
+    if (Date.now() - noBarSince < 7000 || document.getElementById('yv-diag')) return;
+    var L = [];
+    L.push('YV DIAG (tap to close)');
+    var box = document.querySelector('.slim-video-action-bar-actions');
+    L.push('box: ' + (box ? desc(box) : 'none'));
+    L.push('owner: ' + (document.querySelector('ytm-slim-owner-renderer') ? 'yes' : 'none') +
+      ' meta: ' + (document.querySelector('ytm-slim-video-metadata-section-renderer') ? 'yes' : 'none') +
+      ' info: ' + (document.querySelector('ytm-slim-video-information-renderer') ? 'yes' : 'none'));
+    L.push('bar: ' + (bar ? (bar.isConnected ? 'in dom ' + r1(bar) : 'detached') : 'none') + ' tries=' + tries);
+    var e = bar ? bar.parentElement : null;
+    for (var i = 0; i < 5 && e; i++, e = e.parentElement) L.push('  up' + i + ': ' + desc(e));
+    var w = document.querySelector('ytm-watch, ytm-single-column-watch-next-results-renderer');
+    if (w) {
+      var ch = w.children;
+      for (var k = 0; k < ch.length && k < 8; k++) L.push('w' + k + ': ' + desc(ch[k]));
+    }
+    var o = document.createElement('div');
+    o.id = 'yv-diag';
+    o.style.cssText = 'position:fixed;left:6px;right:6px;bottom:90px;z-index:2147483647;background:#000c;color:#0f0;font:10px monospace;padding:6px;white-space:pre-wrap;border-radius:8px;';
+    o.textContent = L.join('\n');
+    o.addEventListener('click', function () { o.remove(); noBarSince = Date.now() + 600000; });
+    document.body.appendChild(o);
+  }
+  setInterval(function () { try { diag(); } catch (e) {} }, 1500);
 
   // watch history: once the video has really started playing
   function history() {
