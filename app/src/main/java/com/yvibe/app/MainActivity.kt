@@ -533,11 +533,10 @@ class MainActivity : AppCompatActivity() {
         closeMini(false)
         val container = findViewById<FrameLayout>(R.id.webContainer)
         val ow = old.width.coerceAtLeast(1)
-        val oh = old.height.coerceAtLeast(1)
         miniCrop = cropPx
-        container.removeView(old)
 
-        // fresh page for browsing
+        // The playing page stays exactly where it is in the view tree (moving a WebView pauses its video).
+        // A fresh page for browsing is added behind it.
         val nw = YvWebView(this)
         nw.setBackgroundColor(Color.TRANSPARENT)
         container.addView(nw, 0, FrameLayout.LayoutParams(-1, -1))
@@ -551,30 +550,29 @@ class MainActivity : AppCompatActivity() {
         setShortsMode(false)
         web.loadUrl(prev)
 
-        // the small window
         val w = dp(230)
         val h = w * 9 / 16
-        val s = w.toFloat() / ow
-        val box = FrameLayout(this)
-        box.setBackgroundColor(Color.BLACK)
-        box.elevation = dp(10).toFloat()
-        box.outlineProvider = object : ViewOutlineProvider() {
-            override fun getOutline(view: View, outline: Outline) {
-                outline.setRoundRect(0, 0, view.width, view.height, dp(14).toFloat())
-            }
-        }
-        box.clipToOutline = true
-        // only the video: everything else on the page is hidden, the page is made 16:9 and scaled down
         val vh = ow * 9 / 16
+        val sc = w.toFloat() / ow
         old.evaluateJavascript(MINI_ON_JS, null)
+        old.layoutParams = FrameLayout.LayoutParams(ow, vh, Gravity.TOP or Gravity.START)
         old.pivotX = 0f
         old.pivotY = 0f
-        old.scaleX = s
-        old.scaleY = s
-        old.translationY = 0f
-        box.addView(old, FrameLayout.LayoutParams(ow, vh))
+        old.scaleX = sc
+        old.scaleY = sc
+        old.outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: Outline) {
+                outline.setRoundRect(0, 0, view.width, view.height, dp(14) / sc)
+            }
+        }
+        old.clipToOutline = true
+        val tx0 = (container.width - w - dp(12)).toFloat()
+        val ty0 = (container.height - h - navInset - dp(14 + 72 + 16)).toFloat()
+        old.translationX = tx0
+        old.translationY = ty0
 
-        // controls (like the official player): tap shows them, they hide again after a few seconds
+        // transparent layer on top of the video: drag, tap and the controls
+        val box = FrameLayout(this)
         val ctl = FrameLayout(this)
         ctl.setBackgroundColor(0x77000000)
         ctl.visibility = View.GONE
@@ -584,38 +582,38 @@ class MainActivity : AppCompatActivity() {
             ctl.removeCallbacks(hideCtl)
             ctl.postDelayed(hideCtl, 3500)
         }
-        fun icon(res: Int, size: Int, gravity: Int, mx: Int, my: Int, onClick: () -> Unit): ImageView {
+        fun icon(res: Int, size: Int, gravity: Int, m: Int, onClick: () -> Unit): ImageView {
             val v = ImageView(this)
             v.setImageResource(res)
             v.setPadding(dp(size / 4), dp(size / 4), dp(size / 4), dp(size / 4))
             v.setOnClickListener { showCtl(); onClick() }
             val l = FrameLayout.LayoutParams(dp(size), dp(size), gravity)
-            l.setMargins(mx, my, mx, my)
+            l.setMargins(m, m, m, m)
             ctl.addView(v, l)
             return v
         }
-        icon(R.drawable.ic_mini_expand, 36, Gravity.TOP or Gravity.START, dp(2), dp(2)) { expandMini() }
-        icon(R.drawable.ic_mini_close, 36, Gravity.TOP or Gravity.END, dp(2), dp(2)) { closeMini(true) }
-        val pp = icon(if (PlaybackService.playing) R.drawable.ic_pause else R.drawable.ic_play, 48, Gravity.CENTER, 0, 0) {}
+        icon(R.drawable.ic_mini_expand, 36, Gravity.TOP or Gravity.START, dp(2)) { expandMini() }
+        icon(R.drawable.ic_mini_close, 36, Gravity.TOP or Gravity.END, dp(2)) { closeMini(true) }
+        val pp = icon(if (PlaybackService.playing) R.drawable.ic_pause else R.drawable.ic_play, 48, Gravity.CENTER, 0) {}
         pp.setOnClickListener {
             showCtl()
             miniWeb?.evaluateJavascript("(function(){var v=document.querySelector('video');if(v){if(v.paused){window.__yvUserPause=false;v.play();}else{window.__yvUserPause=true;v.pause();}}})();", null)
             pp.postDelayed({ pp.setImageResource(if (PlaybackService.playing) R.drawable.ic_pause else R.drawable.ic_play) }, 400)
         }
 
-        // drag anywhere; a plain tap shows / hides the controls
         val touch = View(this)
         var dx = 0f; var dy = 0f; var sx = 0f; var sy = 0f; var moved = false
         touch.setOnTouchListener { _, e ->
             when (e.action) {
-                android.view.MotionEvent.ACTION_DOWN -> { sx = e.rawX; sy = e.rawY; dx = box.x; dy = box.y; moved = false }
+                android.view.MotionEvent.ACTION_DOWN -> { sx = e.rawX; sy = e.rawY; dx = box.translationX; dy = box.translationY; moved = false }
                 android.view.MotionEvent.ACTION_MOVE -> {
                     val mx = e.rawX - sx; val my = e.rawY - sy
                     if (Math.abs(mx) > dp(8) || Math.abs(my) > dp(8)) moved = true
                     if (moved) {
-                        val par = box.parent as View
-                        box.x = (dx + mx).coerceIn(0f, (par.width - box.width).toFloat())
-                        box.y = (dy + my).coerceIn(statusTop.toFloat(), (par.height - box.height).toFloat())
+                        val nx = (dx + mx).coerceIn(0f, (container.width - w).toFloat().coerceAtLeast(0f))
+                        val ny = (dy + my).coerceIn(0f, (container.height - h).toFloat().coerceAtLeast(0f))
+                        box.translationX = nx; box.translationY = ny
+                        miniWeb?.translationX = nx; miniWeb?.translationY = ny
                     }
                 }
                 android.view.MotionEvent.ACTION_UP -> if (!moved) {
@@ -626,11 +624,9 @@ class MainActivity : AppCompatActivity() {
         }
         box.addView(touch, FrameLayout.LayoutParams(-1, -1))
         box.addView(ctl, FrameLayout.LayoutParams(-1, -1))
-
-        val lp = FrameLayout.LayoutParams(w, h, Gravity.BOTTOM or Gravity.END)
-        lp.rightMargin = dp(12)
-        lp.bottomMargin = navInset + dp(14 + 72 + 16)
-        findViewById<ViewGroup>(android.R.id.content).addView(box, lp)
+        container.addView(box, FrameLayout.LayoutParams(w, h, Gravity.TOP or Gravity.START))
+        box.translationX = tx0
+        box.translationY = ty0
         miniBox = box
     }
 
@@ -641,27 +637,28 @@ class MainActivity : AppCompatActivity() {
         miniBridge = null
         miniBox?.let { (it.parent as? ViewGroup)?.removeView(it) }
         miniBox = null
+        (m.parent as? ViewGroup)?.removeView(m)
         try { m.stopLoading(); m.destroy() } catch (e: Exception) {}
         if (stop) PlaybackService.stop(applicationContext)
     }
 
     private fun expandMini() {
         val m = miniWeb ?: return
-        val box = miniBox ?: return
         val cur = web
         val container = findViewById<FrameLayout>(R.id.webContainer)
-        box.removeView(m)
-        (box.parent as? ViewGroup)?.removeView(box)
+        miniBox?.let { container.removeView(it) }
         miniBox = null
         container.removeView(cur)
         try { cur.stopLoading(); cur.destroy() } catch (e: Exception) {}
         m.evaluateJavascript("window.__yvMini&&window.__yvMini(false);", null)
         m.scaleX = 1f
         m.scaleY = 1f
+        m.translationX = 0f
         m.translationY = -miniCrop.toFloat()
+        m.clipToOutline = false
         val lp = FrameLayout.LayoutParams(-1, -1)
         lp.bottomMargin = -miniCrop
-        container.addView(m, 0, lp)
+        m.layoutParams = lp
         web = m
         curBridge = miniBridge
         curBridge?.isMini = false
