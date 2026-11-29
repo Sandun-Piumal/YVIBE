@@ -38,23 +38,44 @@
                     android:contentDescription="Menu" />
 
                 <ImageView
-                    android:layout_width="0dp"
-                    android:layout_height="28dp"
-                    android:layout_weight="1"
-                    android:layout_marginStart="12dp"
+                    android:layout_width="wrap_content"
+                    android:layout_height="26dp"
+                    android:layout_marginStart="10dp"
                     android:adjustViewBounds="true"
                     android:scaleType="fitStart"
                     android:src="@drawable/yvibe_logo"
                     android:contentDescription="@string/app_name" />
 
-                <ImageButton
+                <LinearLayout
                     android:id="@+id/searchBtn"
-                    android:layout_width="38dp"
+                    android:layout_width="0dp"
                     android:layout_height="38dp"
-                    android:background="@drawable/bg_btn_white"
-                    android:src="@drawable/ic_search"
-                    android:tint="@color/purple_dark"
-                    android:contentDescription="Search" />
+                    android:layout_weight="1"
+                    android:layout_marginStart="10dp"
+                    android:gravity="center_vertical"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="10dp"
+                    android:orientation="horizontal"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:background="@drawable/bg_search_glass"
+                    android:contentDescription="Search">
+                    <ImageView
+                        android:layout_width="20dp"
+                        android:layout_height="20dp"
+                        android:src="@drawable/ic_search"
+                        android:tint="@color/purple_dark" />
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:layout_marginStart="8dp"
+                        android:text="Search YVIBE"
+                        android:textColor="#6B6890"
+                        android:textSize="14sp"
+                        android:singleLine="true"
+                        android:ellipsize="end" />
+                </LinearLayout>
 
                 <FrameLayout
                     android:layout_width="40dp"
@@ -166,22 +187,20 @@
     <!-- Floating bottom navigation -->
     <LinearLayout
         android:id="@+id/bottomNav"
-        android:layout_width="match_parent"
+        android:layout_width="wrap_content"
         android:layout_height="72dp"
-        android:layout_gravity="bottom"
-        android:layout_marginStart="14dp"
-        android:layout_marginEnd="14dp"
+        android:layout_gravity="bottom|center_horizontal"
         android:layout_marginBottom="14dp"
         android:orientation="horizontal"
-        android:paddingStart="6dp"
-        android:paddingEnd="6dp"
+        android:paddingStart="10dp"
+        android:paddingEnd="10dp"
         android:elevation="10dp"
         android:background="@drawable/bg_nav">
         <LinearLayout
             android:id="@+id/navHome"
-            android:layout_width="0dp"
+            android:layout_width="74dp"
             android:layout_height="match_parent"
-            android:layout_weight="1"
+            
             android:orientation="vertical"
             android:gravity="center"
             android:clickable="true"
@@ -209,9 +228,9 @@
         </LinearLayout>
         <LinearLayout
             android:id="@+id/navShorts"
-            android:layout_width="0dp"
+            android:layout_width="74dp"
             android:layout_height="match_parent"
-            android:layout_weight="1"
+            
             android:orientation="vertical"
             android:gravity="center"
             android:clickable="true"
@@ -239,9 +258,9 @@
         </LinearLayout>
         <LinearLayout
             android:id="@+id/navSubs"
-            android:layout_width="0dp"
+            android:layout_width="74dp"
             android:layout_height="match_parent"
-            android:layout_weight="1"
+            
             android:orientation="vertical"
             android:gravity="center"
             android:clickable="true"
@@ -269,9 +288,9 @@
         </LinearLayout>
         <LinearLayout
             android:id="@+id/navYou"
-            android:layout_width="0dp"
+            android:layout_width="74dp"
             android:layout_height="match_parent"
-            android:layout_weight="1"
+            
             android:orientation="vertical"
             android:gravity="center"
             android:clickable="true"
