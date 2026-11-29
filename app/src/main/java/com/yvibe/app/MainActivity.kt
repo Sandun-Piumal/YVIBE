@@ -1337,6 +1337,10 @@ render();
             .slim-video-action-bar-actions button[aria-label^="Clip" i],
             .slim-video-action-bar-actions button[aria-label^="Thanks" i],
             .slim-video-action-bar-actions button[aria-label^="Remix" i] { display: none !important; }
+            ytm-backstage-post-renderer button[aria-label^="Like" i], ytm-backstage-post-renderer button[aria-label^="Dislike" i],
+            ytm-backstage-post-renderer [aria-label*="omment" i], ytm-post-renderer button[aria-label^="Like" i],
+            ytm-post-renderer button[aria-label^="Dislike" i], ytm-post-renderer [aria-label*="omment" i] { display: none !important; }
+            .yv-pacts .yv-act { display: flex !important; }
             .yv-acts { display: flex; gap: 8px; width: 100%; box-sizing: border-box; padding: 4px 12px 12px; overflow-x: auto;
                        -webkit-overflow-scrolling: touch; flex: 0 0 100%; }
             .yv-acts::-webkit-scrollbar { display: none; }
@@ -2188,7 +2192,7 @@ render();
       if (RE.like.test(lab) || RE.dislike.test(lab) || RE.comment.test(lab)) b.classList.add('yv-hide');
     }
   }
-  setInterval(function () {
+  function processPosts() {
     try {
       var posts = document.querySelectorAll('ytm-backstage-post-renderer, ytm-post-renderer');
       for (var i = 0; i < posts.length; i++) {
@@ -2200,7 +2204,15 @@ render();
         sync(post);
       }
     } catch (e) {}
-  }, 900);
+  }
+  var queued = false;
+  new MutationObserver(function () {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(function () { queued = false; processPosts(); });
+  }).observe(document.documentElement, { childList: true, subtree: true });
+  setInterval(processPosts, 900);
+  processPosts();
 })();
 
 // ---------- Shorts: the site's button column is hidden, ours is drawn instead ----------
