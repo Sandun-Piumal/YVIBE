@@ -120,6 +120,24 @@ object Downloader {
     }
 
     // ---------- public actions ----------
+    /** Saves a picture from a web address (used for community posts). */
+    fun imageUrl(ctx: Context, url: String, fallback: String, title: String) {
+        Thread {
+            val f = File(ctx.cacheDir, "yv_post.jpg")
+            try {
+                toast(ctx, "Saving picture...")
+                val ok = get(url, f) || get(fallback, f)
+                if (!ok) throw IOException("picture not found")
+                val where = publish(ctx, f, safe(title) + ".jpg", "image/jpeg", 1)
+                toast(ctx, "Picture saved: " + where)
+            } catch (e: Exception) {
+                toast(ctx, "Picture failed: " + e.message)
+            } finally {
+                f.delete()
+            }
+        }.start()
+    }
+
     fun thumb(ctx: Context, id: String, title: String) {
         Thread {
             val f = File(ctx.cacheDir, "yv_thumb.jpg")
