@@ -369,6 +369,11 @@ object Downloader {
             val done = ContentValues()
             done.put(MediaStore.MediaColumns.IS_PENDING, 0)
             ctx.contentResolver.update(uri, done, null, null)
+            try {
+                Lib.add(ctx, "downloads", uri.toString(), name.substringBeforeLast('.'),
+                    when (kind) { 0 -> "video"; 1 -> "image"; else -> "audio" })
+            } catch (e: Exception) {
+            }
             return rel
         }
         val dir = File(ctx.getExternalFilesDir(null), "YVIBE")
