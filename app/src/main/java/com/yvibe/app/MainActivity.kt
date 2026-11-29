@@ -493,10 +493,20 @@ class MainActivity : AppCompatActivity() {
     e.style.setProperty('filter', 'none', 'important');
     e.style.setProperty('overflow', 'visible', 'important');
   }
+  // the page sometimes pauses the video while it is being resized: keep it playing during the change
+  var was = !v.paused, t0 = Date.now();
+  window.__yvUserPause = false;
+  window.__yvPauseFn = function () {
+    if (was && !window.__yvUserPause && Date.now() - t0 < 4000) {
+      setTimeout(function () { if (v.paused && !window.__yvUserPause) { var p = v.play(); if (p && p.catch) p.catch(function () {}); } }, 120);
+    }
+  };
+  v.addEventListener('pause', window.__yvPauseFn);
   document.documentElement.classList.add('yv-mini');
   document.body.classList.add('yv-mini');
   window.__yvMini = function (on) {
     if (on) return;
+    try { v.removeEventListener('pause', window.__yvPauseFn); } catch (e) {}
     document.documentElement.classList.remove('yv-mini');
     document.body.classList.remove('yv-mini');
     var s2 = document.getElementById('yv-mini-css'); if (s2) s2.remove();
@@ -589,7 +599,7 @@ class MainActivity : AppCompatActivity() {
         val pp = icon(if (PlaybackService.playing) R.drawable.ic_pause else R.drawable.ic_play, 48, Gravity.CENTER, 0, 0) {}
         pp.setOnClickListener {
             showCtl()
-            miniWeb?.evaluateJavascript("(function(){var v=document.querySelector('video');if(v){v.paused?v.play():v.pause();}})();", null)
+            miniWeb?.evaluateJavascript("(function(){var v=document.querySelector('video');if(v){if(v.paused){window.__yvUserPause=false;v.play();}else{window.__yvUserPause=true;v.pause();}}})();", null)
             pp.postDelayed({ pp.setImageResource(if (PlaybackService.playing) R.drawable.ic_pause else R.drawable.ic_play) }, 400)
         }
 
