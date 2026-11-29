@@ -46,11 +46,16 @@
                     android:src="@drawable/yvibe_logo"
                     android:contentDescription="@string/app_name" />
 
+                <View
+                    android:layout_width="0dp"
+                    android:layout_height="1dp"
+                    android:layout_weight="1" />
+
                 <LinearLayout
                     android:id="@+id/searchBtn"
                     android:layout_width="150dp"
                     android:layout_height="38dp"
-                    android:layout_marginStart="12dp"
+                    android:layout_marginStart="8dp"
                     android:gravity="center_vertical"
                     android:paddingStart="12dp"
                     android:paddingEnd="10dp"
@@ -75,11 +80,6 @@
                         android:singleLine="true"
                         android:ellipsize="end" />
                 </LinearLayout>
-
-                <View
-                    android:layout_width="0dp"
-                    android:layout_height="1dp"
-                    android:layout_weight="1" />
 
                 <FrameLayout
                     android:layout_width="40dp"
