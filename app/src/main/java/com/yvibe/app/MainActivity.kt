@@ -11,6 +11,10 @@ import android.graphics.Outline
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
+import android.content.res.Configuration
+import androidx.appcompat.app.AppCompatDelegate
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewFeature
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
@@ -80,6 +84,7 @@ class MainActivity : AppCompatActivity() {
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
+        AppCompatDelegate.setDefaultNightMode(themeMode())
         setTheme(R.style.Theme_YVIBE)          // leave the splash theme
         super.onCreate(savedInstanceState)
         hasBrowsed = getSharedPreferences("yvibe", MODE_PRIVATE).getBoolean("used", false)
@@ -118,7 +123,7 @@ class MainActivity : AppCompatActivity() {
         skel.visibility = View.GONE
         wc.addView(skel, 1, FrameLayout.LayoutParams(-1, -1))
         sug = android.widget.ScrollView(this)
-        sug.setBackgroundColor(0xFFF4F0FF.toInt())
+        sug.setBackgroundColor(ContextCompat.getColor(this, R.color.lavender))
         sug.visibility = View.GONE
         sugBox = LinearLayout(this)
         sugBox.orientation = LinearLayout.VERTICAL
@@ -373,6 +378,47 @@ class MainActivity : AppCompatActivity() {
         skel.visibility = View.GONE
     }
 
+    // ---------- theme: system / light / dark ----------
+    private fun themeName() = getSharedPreferences("yvibe", MODE_PRIVATE).getString("theme", "system") ?: "system"
+
+    private fun themeMode(): Int = when (themeName()) {
+        "light" -> AppCompatDelegate.MODE_NIGHT_NO
+        "dark" -> AppCompatDelegate.MODE_NIGHT_YES
+        else -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
+    }
+
+    private fun isNight() =
+        (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+
+    /** our own pages get class "dk" when the app is dark */
+    private fun page(html: String) =
+        if (isNight()) html.replaceFirst("<html lang=\"en\">", "<html lang=\"en\" class=\"dk\">") else html
+
+    @Suppress("DEPRECATION")
+    private fun applyWebDark(w: WebView) {
+        try {
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK)) {
+                WebSettingsCompat.setForceDark(
+                    w.settings,
+                    when (themeName()) {
+                        "dark" -> WebSettingsCompat.FORCE_DARK_ON
+                        "light" -> WebSettingsCompat.FORCE_DARK_OFF
+                        else -> WebSettingsCompat.FORCE_DARK_AUTO
+                    }
+                )
+            }
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK_STRATEGY)) {
+                WebSettingsCompat.setForceDarkStrategy(
+                    w.settings, WebSettingsCompat.DARK_STRATEGY_PREFER_WEB_THEME_OVER_USER_AGENT_DARKENING
+                )
+            }
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+                WebSettingsCompat.setAlgorithmicDarkeningAllowed(w.settings, false)
+            }
+        } catch (e: Exception) {
+        }
+    }
+
     /** App settings (true = on). Keys: bg, mini, hist */
     private fun pf(k: String, d: Boolean = true) =
         getSharedPreferences("yvibe", MODE_PRIVATE).getBoolean("s_" + k, d)
@@ -500,7 +546,18 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun setGet(): String {
             val ver = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "" } catch (e: Exception) { "" }
-            return JSONObject().put("bg", pf("bg")).put("mini", pf("mini")).put("hist", pf("hist")).put("ver", ver).toString()
+            return JSONObject().put("bg", pf("bg")).put("mini", pf("mini")).put("hist", pf("hist"))
+                .put("theme", themeName()).put("ver", ver).toString()
+        }
+
+        @JavascriptInterface
+        fun setTheme(m: String) {
+            getSharedPreferences("yvibe", MODE_PRIVATE).edit().putString("theme", m).apply()
+            runOnUiThread {
+                applyWebDark(web)
+                AppCompatDelegate.setDefaultNightMode(themeMode())   // restarts the screen when the look changes
+                web.reload()
+            }
         }
 
         @JavascriptInterface
@@ -925,6 +982,7 @@ class MainActivity : AppCompatActivity() {
 
         curBridge = CropBridge()
         web.addJavascriptInterface(curBridge!!, "YV")
+        applyWebDark(web)
 
 
         web.webViewClient = object : WebViewClient() {
@@ -959,17 +1017,17 @@ class MainActivity : AppCompatActivity() {
                 val u = request.url.toString()
                 if (u == START_URL) {
                     return WebResourceResponse(
-                        "text/html", "utf-8", ByteArrayInputStream(WELCOME_HTML.toByteArray(Charsets.UTF_8))
+                        "text/html", "utf-8", ByteArrayInputStream(page(WELCOME_HTML).toByteArray(Charsets.UTF_8))
                     )
                 }
                 if (u.startsWith(SETTINGS_URL)) {
                     return WebResourceResponse(
-                        "text/html", "utf-8", ByteArrayInputStream(SETTINGS_HTML.toByteArray(Charsets.UTF_8))
+                        "text/html", "utf-8", ByteArrayInputStream(page(SETTINGS_HTML).toByteArray(Charsets.UTF_8))
                     )
                 }
                 if (u.startsWith(LIB_URL)) {
                     return WebResourceResponse(
-                        "text/html", "utf-8", ByteArrayInputStream(LIB_HTML.toByteArray(Charsets.UTF_8))
+                        "text/html", "utf-8", ByteArrayInputStream(page(LIB_HTML).toByteArray(Charsets.UTF_8))
                     )
                 }
                 if (u == LOGO_URL) {
@@ -1034,7 +1092,7 @@ class MainActivity : AppCompatActivity() {
             "(function(){var s=document.getElementById('yvibe-css');" +
                 "if(!s){s=document.createElement('style');s.id='yvibe-css';" +
                 "(document.head||document.documentElement).appendChild(s);}" +
-                "s.textContent=$css;})();", null
+                "s.textContent=$css;document.documentElement.classList.toggle('yv-dk'," + isNight() + ");})();", null
         )
     }
 
@@ -1160,6 +1218,11 @@ class MainActivity : AppCompatActivity() {
   .d4{background:linear-gradient(135deg,#f59e0b,#ef4444)}
   .d5{background:linear-gradient(135deg,#38bdf8,#7c3aed)}
   .d6{background:linear-gradient(135deg,#ec4899,#7c3aed)}
+  html.dk body{background:linear-gradient(180deg,#15121F 0%,#1E1830 55%,#2A1633 100%);color:#F1ECFF}
+  html.dk .orb{opacity:.25}
+  html.dk .sub,html.dk .label{color:#A9A5C9}
+  html.dk .pointer{background:rgba(255,255,255,.10);border-color:rgba(255,255,255,.14);color:#E7DEFF}
+  html.dk a.card{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.12);color:#F1ECFF;box-shadow:none}
 </style>
 </head>
 <body>
@@ -1224,6 +1287,16 @@ body{padding:14px 14px 130px}
 .ic svg{width:28px;height:28px;stroke:#7C3AED;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .empty{text-align:center;color:#6B6890;margin-top:80px;font-size:15px;line-height:1.6;padding:0 20px}
 .empty b{display:block;color:#1E1B3A;font-size:19px;margin-bottom:6px}
+html.dk,html.dk body{background:#15121F;color:#F1ECFF}
+html.dk .tab,html.dk .pill{background:rgba(255,255,255,.10);border-color:rgba(255,255,255,.14);color:#F1ECFF}
+html.dk .tab.on{background:linear-gradient(135deg,#5B21B6,#7C3AED);color:#fff}
+html.dk .pill.on{background:#2D2542;color:#CDB8FF;border-color:#4A3D78}
+html.dk .card{background:#201B30;box-shadow:none}
+html.dk .th,html.dk .ic{background:#2D2542}
+html.dk .rm{background:#2D2542}
+html.dk .cnt,html.dk .day,html.dk .ch,html.dk .empty{color:#A9A5C9}
+html.dk .empty b{color:#F1ECFF}
+html.dk .clear{color:#B79BFF}
 </style>
 </head>
 <body>
@@ -1353,6 +1426,23 @@ h1{font-size:24px;margin:6px 6px 14px}
 .sw:after{content:'';position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:11px;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25);transition:transform .2s}
 .on .sw{background:linear-gradient(135deg,#5B21B6,#7C3AED)}
 .on .sw:after{transform:translateX(18px)}
+html.dk,html.dk body{background:#15121F;color:#F1ECFF}
+html.dk .card{background:#201B30;box-shadow:none}
+html.dk .row{border-top-color:#2D2742}
+html.dk .row:active{background:#2A2440}
+html.dk .ic{background:#2D2542}
+html.dk .s,html.dk .sec,html.dk .ver{color:#A9A5C9}
+html.dk .go{color:#6C62A0}
+html.dk .sw{background:#463E63}
+html.dk .red .t{color:#FF8A80}
+html.dk .red .ic{background:#3A1E22}
+html.dk .red .ic svg{stroke:#FF8A80}
+html.dk .seg{background:#2D2542}
+html.dk .seg div{color:#A9A5C9}
+html.dk .seg div.on{background:linear-gradient(135deg,#5B21B6,#7C3AED);color:#fff}
+.seg{display:flex;margin:0 16px 14px;background:#EDE5FF;border-radius:14px;padding:4px}
+.seg div{flex:1;text-align:center;padding:10px 0;border-radius:11px;font-size:14px;font-weight:600;color:#6B6890}
+.seg div.on{background:linear-gradient(135deg,#5B21B6,#7C3AED);color:#fff}
 .ver{text-align:center;color:#6B6890;font-size:12.5px;margin:22px 0 0}
 </style>
 </head>
@@ -1388,7 +1478,16 @@ function act(id, icon, title, sub, cls) {
 }
 function sec(t) { return '<div class="sec">' + t + '</div>'; }
 
+function seg() {
+  var o = [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']], h = '<div class="seg">';
+  for (var i = 0; i < o.length; i++) h += '<div data-theme="' + o[i][0] + '" class="' + ((S.theme || 'system') === o[i][0] ? 'on' : '') + '">' + o[i][1] + '</div>';
+  return h + '</div>';
+}
+
 document.getElementById('app').innerHTML =
+  sec('Appearance') + '<div class="card" style="padding-top:14px">' + seg() +
+    '<div class="s" style="padding:0 16px 14px">System follows your phone. The whole app changes, and the screen restarts once.</div>' +
+  '</div>' +
   sec('Playback') + '<div class="card">' +
     toggle('bg', 'play', 'Background play', 'Keep playing when you leave the app or turn the screen off') +
     toggle('mini', 'mini', 'Mini player', 'Going back from a playing video keeps it in a small window') +
@@ -1419,6 +1518,12 @@ document.getElementById('app').innerHTML =
   '<div class="ver">YVIBE' + (S.ver ? ' · version ' + S.ver : '') + '</div>';
 
 document.getElementById('app').onclick = function (e) {
+  var th = e.target.closest('[data-theme]');
+  if (th) {
+    var m = th.getAttribute('data-theme');
+    if ((S.theme || 'system') !== m) { S.theme = m; YV.setTheme(m); }
+    return;
+  }
   var tg = e.target.closest('[data-tg]');
   if (tg) {
     var k = tg.getAttribute('data-tg');
@@ -1536,6 +1641,42 @@ document.getElementById('app').onclick = function (e) {
             .yv-chip, .yv-chip * { color: #1E1B3A !important; }
             .yv-chip-on { background: linear-gradient(135deg, #5B21B6, #7C3AED) !important; }
             .yv-chip-on, .yv-chip-on * { color: #FFFFFF !important; }
+
+            /* ---------- dark mode (class set by the app) ---------- */
+            html.yv-dk, html.yv-dk body, html.yv-dk ytm-app { background: #15121F !important; }
+            html.yv-dk {
+                --yt-spec-base-background: #15121F !important;
+                --yt-spec-general-background-a: #15121F !important;
+                --yt-spec-general-background-b: #15121F !important;
+                --yt-spec-general-background-c: #15121F !important;
+                --yt-spec-raised-background: #201B30 !important;
+                --yt-spec-menu-background: #201B30 !important;
+                --yt-spec-10-percent-layer: rgba(255,255,255,0.12) !important;
+                --yt-spec-badge-chip-background: rgba(255,255,255,0.12) !important;
+                --yt-spec-text-primary: #F1ECFF !important;
+                --yt-spec-text-secondary: #A9A5C9 !important;
+                --yt-spec-icon-active-other: #F1ECFF !important;
+                --yt-spec-icon-inactive: #A9A5C9 !important;
+                --yt-spec-call-to-action: #B79BFF !important;
+            }
+            html.yv-dk .yv-pin { background: #15121F !important; }
+            html.yv-dk ytm-chip-cloud-chip-renderer .chip-container {
+                background: rgba(255,255,255,0.12) !important; border-color: rgba(255,255,255,0.14) !important; color: #F1ECFF !important;
+            }
+            html.yv-dk ytm-chip-cloud-chip-renderer[selected] .chip-container,
+            html.yv-dk ytm-chip-cloud-chip-renderer.selected .chip-container,
+            html.yv-dk ytm-chip-cloud-chip-renderer .chip-container.selected,
+            html.yv-dk ytm-chip-cloud-chip-renderer .chip-container[aria-selected="true"] {
+                background: linear-gradient(135deg, #5B21B6, #7C3AED) !important; color: #FFFFFF !important;
+            }
+            html.yv-dk .yv-chip { background: rgba(255,255,255,0.12) !important; border-color: rgba(255,255,255,0.14) !important; }
+            html.yv-dk .yv-chip, html.yv-dk .yv-chip * { color: #F1ECFF !important; }
+            html.yv-dk .yv-chip.yv-chip-on { background: linear-gradient(135deg, #5B21B6, #7C3AED) !important; }
+            html.yv-dk .yv-chip.yv-chip-on, html.yv-dk .yv-chip.yv-chip-on * { color: #FFFFFF !important; }
+            html.yv-dk .yv-act { background: rgba(255,255,255,0.10); border-color: rgba(255,255,255,0.14); color: #F1ECFF; }
+            html.yv-dk .yv-act svg { stroke: #F1ECFF; }
+            html.yv-dk .yv-act.on { background: linear-gradient(135deg, #5B21B6, #7C3AED); color: #FFFFFF; }
+            html.yv-dk .yv-act.on svg { stroke: #FFFFFF; }
             .yv-thumb { margin-left: 12px !important; margin-right: 12px !important; width: auto !important; border-radius: 16px !important; overflow: hidden !important; }
         """
 
@@ -1762,6 +1903,13 @@ document.getElementById('app').onclick = function (e) {
     return (+m[0] + +m[1] + +m[2]) < 330;
   }
 
+  function lightSolid(rgb) {
+    var m = (rgb || '').match(/[\d.]+/g);
+    if (!m || m.length < 3) return false;
+    var a = m.length > 3 ? parseFloat(m[3]) : 1;
+    return a > 0.6 && (+m[0] + +m[1] + +m[2]) > 600;
+  }
+
   function findAllChip() {
     var w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     var n;
@@ -1807,7 +1955,8 @@ document.getElementById('app').onclick = function (e) {
         var r = el.getBoundingClientRect();
         if (Math.abs(r.top - top) > 6 || r.height < 20) continue;
         el.classList.remove('yv-chip', 'yv-chip-on');     // read the site's own colour first
-        var dark = isDark(getComputedStyle(el).backgroundColor);
+        var bgc = getComputedStyle(el).backgroundColor;
+        var dark = isDark(bgc) || (document.documentElement.classList.contains('yv-dk') && lightSolid(bgc));
         el.classList.add('yv-chip');
         if (dark) el.classList.add('yv-chip-on');
       }
