@@ -218,7 +218,7 @@ object Downloader {
         ui.post { Toast.makeText(ctx, m, Toast.LENGTH_LONG).show() }
     }
 
-    private fun notify(ctx: Context, nid: Int, title: String, text: String, pct: Int, done: Boolean) {
+    fun notify(ctx: Context, nid: Int, title: String, text: String, pct: Int, done: Boolean) {
         val nm = ctx.getSystemService(NotificationManager::class.java)
         if (nm.getNotificationChannel(CH) == null) {
             nm.createNotificationChannel(NotificationChannel(CH, "Downloads", NotificationManager.IMPORTANCE_LOW))
@@ -233,7 +233,7 @@ object Downloader {
         nm.notify(nid, b.build())
     }
 
-    private fun safe(t: String): String {
+    fun safe(t: String): String {
         val s = t.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim()
         return if (s.isEmpty()) "YVIBE" else s.take(80)
     }
@@ -307,7 +307,7 @@ object Downloader {
         }
     }
 
-    private fun mux(video: File, audio: File, out: File) {
+    fun mux(video: File, audio: File, out: File) {
         val vx = MediaExtractor()
         val ax = MediaExtractor()
         vx.setDataSource(video.path)
@@ -351,7 +351,7 @@ object Downloader {
     }
 
     /** kind: 0 = video, 1 = image, 2 = audio. Returns a short place name. */
-    private fun publish(ctx: Context, f: File, name: String, mime: String, kind: Int): String {
+    fun publish(ctx: Context, f: File, name: String, mime: String, kind: Int): String {
         if (Build.VERSION.SDK_INT >= 29) {
             val coll = when (kind) {
                 0 -> MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
