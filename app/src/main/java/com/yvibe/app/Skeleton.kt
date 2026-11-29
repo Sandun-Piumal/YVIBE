@@ -46,11 +46,13 @@ class SkeletonView(ctx: Context) : View(ctx) {
     override fun onDraw(c: Canvas) {
         val w = width.toFloat()
         val h = height.toFloat()
-        c.drawColor(0xFFF4F0FF.toInt())
+        val night = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        c.drawColor(if (night) 0xFF15121F.toInt() else 0xFFF4F0FF.toInt())
         val x0 = -0.7f * w + phase * 2.4f * w
         paint.shader = LinearGradient(
             x0, 0f, x0 + 0.7f * w, 0f,
-            intArrayOf(0xFFE7DFFA.toInt(), 0xFFF9F6FF.toInt(), 0xFFE7DFFA.toInt()),
+            if (night) intArrayOf(0xFF272138.toInt(), 0xFF383052.toInt(), 0xFF272138.toInt()) else intArrayOf(0xFFE7DFFA.toInt(), 0xFFF9F6FF.toInt(), 0xFFE7DFFA.toInt()),
             floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP
         )
         val m = dp(14f)
