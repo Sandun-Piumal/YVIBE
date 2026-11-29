@@ -11,6 +11,8 @@ import android.graphics.Outline
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -54,6 +56,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var normalRow: View
     private lateinit var searchRow: View
     private lateinit var searchInput: EditText
+    private lateinit var skel: SkeletonView
+    private lateinit var sug: android.widget.ScrollView
+    private lateinit var sugBox: LinearLayout
     private lateinit var bottomNav: View
     private lateinit var insetsController: WindowInsetsControllerCompat
 
@@ -108,6 +113,19 @@ class MainActivity : AppCompatActivity() {
 
         web.setBackgroundColor(Color.TRANSPARENT)
 
+        val wc = findViewById<FrameLayout>(R.id.webContainer)
+        skel = SkeletonView(this)
+        skel.visibility = View.GONE
+        wc.addView(skel, 1, FrameLayout.LayoutParams(-1, -1))
+        sug = android.widget.ScrollView(this)
+        sug.setBackgroundColor(0xFFF4F0FF.toInt())
+        sug.visibility = View.GONE
+        sugBox = LinearLayout(this)
+        sugBox.orientation = LinearLayout.VERTICAL
+        sugBox.setPadding(0, dp(6), 0, dp(120))
+        sug.addView(sugBox, FrameLayout.LayoutParams(-1, -2))
+        wc.addView(sug, FrameLayout.LayoutParams(-1, -1))
+
         setupHeader()
         setupTabs()
         setupWebView()
@@ -159,6 +177,7 @@ class MainActivity : AppCompatActivity() {
             searchInput.clearFocus()
             normalRow.visibility = View.GONE
             searchRow.visibility = View.GONE
+            if (::sug.isInitialized) sug.visibility = View.GONE
             header.setBackgroundColor(Color.BLACK)
             clp.topMargin = 0
             corners.forEach { it.visibility = View.GONE }
@@ -246,6 +265,106 @@ class MainActivity : AppCompatActivity() {
         searchInput.setOnEditorActionListener { _, id, _ ->
             if (id == EditorInfo.IME_ACTION_SEARCH) { doSearch(); true } else false
         }
+        searchInput.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}
+            override fun onTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}
+            override fun afterTextChanged(e: android.text.Editable?) {
+                if (searchRow.visibility == View.VISIBLE) suggest(e?.toString() ?: "")
+            }
+        })
+    }
+
+    // ---------- search suggestions (like the official app) ----------
+    private val sugH = Handler(Looper.getMainLooper())
+    private var sugSeq = 0
+
+    private fun recents(): List<String> {
+        val out = ArrayList<String>()
+        try {
+            val a = org.json.JSONArray(getSharedPreferences("yvibe", MODE_PRIVATE).getString("recents", "[]"))
+            for (i in 0 until a.length()) out.add(a.getString(i))
+        } catch (e: Exception) {
+        }
+        return out
+    }
+
+    private fun saveRecent(q: String) {
+        val l = recents().filter { !it.equals(q, true) }.toMutableList()
+        l.add(0, q)
+        val a = org.json.JSONArray()
+        l.take(12).forEach { a.put(it) }
+        getSharedPreferences("yvibe", MODE_PRIVATE).edit().putString("recents", a.toString()).apply()
+    }
+
+    private fun suggest(q: String) {
+        sugH.removeCallbacksAndMessages(null)
+        val my = ++sugSeq
+        if (q.isBlank()) { showSug(recents(), true); return }
+        sugH.postDelayed({
+            Thread {
+                try {
+                    val c = URL("https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&q=" + Uri.encode(q))
+                        .openConnection() as HttpURLConnection
+                    c.connectTimeout = 4000
+                    c.readTimeout = 4000
+                    val arr = org.json.JSONArray(c.inputStream.bufferedReader().readText()).getJSONArray(1)
+                    val l = ArrayList<String>()
+                    for (i in 0 until arr.length()) l.add(arr.getString(i))
+                    runOnUiThread { if (my == sugSeq && searchRow.visibility == View.VISIBLE) showSug(l, false) }
+                } catch (e: Exception) {
+                }
+            }.start()
+        }, 150)
+    }
+
+    private fun showSug(items: List<String>, recent: Boolean) {
+        sugBox.removeAllViews()
+        sug.visibility = View.VISIBLE
+        val ink = ContextCompat.getColor(this, R.color.ink)
+        for (t in items) {
+            val row = LinearLayout(this)
+            row.orientation = LinearLayout.HORIZONTAL
+            row.gravity = Gravity.CENTER_VERTICAL
+            row.setPadding(dp(18), 0, dp(6), 0)
+            val ic = ImageView(this)
+            ic.setImageResource(if (recent) R.drawable.ic_sug_clock else R.drawable.ic_sug_search)
+            row.addView(ic, LinearLayout.LayoutParams(dp(22), dp(22)))
+            val tv = TextView(this)
+            tv.text = t
+            tv.setTextColor(ink)
+            tv.textSize = 16f
+            tv.maxLines = 1
+            tv.ellipsize = android.text.TextUtils.TruncateAt.END
+            tv.setPadding(dp(16), 0, dp(8), 0)
+            row.addView(tv, LinearLayout.LayoutParams(0, -2, 1f))
+            val fill = ImageView(this)
+            fill.setImageResource(R.drawable.ic_sug_fill)
+            fill.setPadding(dp(10), dp(10), dp(10), dp(10))
+            fill.setOnClickListener { searchInput.setText(t); searchInput.setSelection(t.length) }
+            row.addView(fill, LinearLayout.LayoutParams(dp(44), dp(44)))
+            row.setOnClickListener { searchInput.setText(t); searchInput.setSelection(t.length); doSearch() }
+            sugBox.addView(row, LinearLayout.LayoutParams(-1, dp(50)))
+        }
+    }
+
+    private val skelH = Handler(Looper.getMainLooper())
+    private val skelHide = Runnable { hideSkeleton() }
+
+    private fun showSkeleton(url: String) {
+        if (!url.startsWith("http") || url.contains("yvibe.local")) { hideSkeleton(); return }
+        skel.mode = when {
+            url.contains("/watch") -> 1
+            url.contains("/shorts") -> 2
+            else -> 0
+        }
+        skel.visibility = View.VISIBLE
+        skelH.removeCallbacks(skelHide)
+        skelH.postDelayed(skelHide, 9000)
+    }
+
+    private fun hideSkeleton() {
+        skelH.removeCallbacks(skelHide)
+        skel.visibility = View.GONE
     }
 
     private fun imm() = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
@@ -255,9 +374,12 @@ class MainActivity : AppCompatActivity() {
         searchRow.visibility = View.VISIBLE
         searchInput.requestFocus()
         imm().showSoftInput(searchInput, InputMethodManager.SHOW_IMPLICIT)
+        suggest(searchInput.text.toString())
     }
 
     private fun closeSearch() {
+        sug.visibility = View.GONE
+        sugH.removeCallbacksAndMessages(null)
         searchRow.visibility = View.GONE
         normalRow.visibility = View.VISIBLE
         searchInput.clearFocus()
@@ -267,6 +389,7 @@ class MainActivity : AppCompatActivity() {
     private fun doSearch() {
         val q = searchInput.text.toString().trim()
         if (q.isEmpty()) return
+        saveRecent(q)
         web.loadUrl("$BASE/results?search_query=" + Uri.encode(q))
         closeSearch()
     }
@@ -325,6 +448,12 @@ class MainActivity : AppCompatActivity() {
 
     private inner class CropBridge {
         var isMini = false
+
+        @JavascriptInterface
+        fun ready() {
+            if (isMini) return
+            runOnUiThread { hideSkeleton() }
+        }
 
         @JavascriptInterface
         fun crop(cssPx: Double) {
@@ -541,6 +670,8 @@ class MainActivity : AppCompatActivity() {
         val nw = YvWebView(this)
         nw.setBackgroundColor(Color.TRANSPARENT)
         container.addView(nw, 0, FrameLayout.LayoutParams(-1, -1))
+        container.removeView(skel)
+        container.addView(skel, 1, FrameLayout.LayoutParams(-1, -1))
         miniBridge = curBridge
         miniBridge?.isMini = true
         miniWeb = old
@@ -613,7 +744,8 @@ class MainActivity : AppCompatActivity() {
                     if (Math.abs(mx) > dp(8) || Math.abs(my) > dp(8)) moved = true
                     if (moved) {
                         val nx = (dx + mx).coerceIn(0f, (container.width - w).toFloat().coerceAtLeast(0f))
-                        val ny = (dy + my).coerceIn(0f, (container.height - h).toFloat().coerceAtLeast(0f))
+                        val lowest = container.height - h - (if (bottomNav.visibility == View.VISIBLE) navInset + dp(14 + 72 + 10) else 0)
+                        val ny = (dy + my).coerceIn(0f, lowest.toFloat().coerceAtLeast(0f))
                         box.translationX = nx; box.translationY = ny
                         miniWeb?.translationX = nx; miniWeb?.translationY = ny - miniCrop * sc
                     }
@@ -652,6 +784,8 @@ class MainActivity : AppCompatActivity() {
         miniBox = null
         container.removeView(cur)
         try { cur.stopLoading(); cur.destroy() } catch (e: Exception) {}
+        container.removeView(skel)
+        container.addView(skel, 1, FrameLayout.LayoutParams(-1, -1))
         m.evaluateJavascript("window.__yvMini&&window.__yvMini(false);", null)
         m.scaleX = 1f
         m.scaleY = 1f
@@ -698,7 +832,7 @@ class MainActivity : AppCompatActivity() {
         web.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                 if (view !== web) return
-                progress.visibility = View.VISIBLE
+                showSkeleton(url)
                 injectCss(view)
                 if (url.startsWith("http") && !url.contains("yvibe.local") && !hasBrowsed) {
                     hasBrowsed = true
@@ -716,7 +850,10 @@ class MainActivity : AppCompatActivity() {
             }
 
             override fun onPageFinished(view: WebView, url: String) {
-                if (view === web) progress.visibility = View.GONE
+                if (view === web) {
+                    skelH.removeCallbacks(skelHide)
+                    skelH.postDelayed(skelHide, 3500)
+                }
                 if (url.startsWith("http") && !url.contains("yvibe.local")) injectUi(view)   // not on our own welcome page
             }
 
@@ -1802,6 +1939,141 @@ render();
     }
     setTimeout(function () { report(true); }, 200);
   };
+})();
+
+// ---------- tells the app when the page really has content (hides the loading placeholder) ----------
+(function () {
+  if (window.__yvReady) return;
+  window.__yvReady = true;
+  var n = 0;
+  var iv = setInterval(function () {
+    n++;
+    var ok = false;
+    try {
+      var v = document.querySelector('video');
+      if (location.pathname.indexOf('/watch') === 0 || location.pathname.indexOf('/shorts') === 0) {
+        ok = !!v && v.readyState >= 2;
+      } else {
+        ok = !!document.querySelector('ytm-rich-item-renderer, ytm-media-item, ytm-compact-video-renderer, ytm-video-with-context-renderer, ytm-reel-item-renderer, ytm-shorts-lockup-view-model, ytm-playlist-video-renderer, ytm-channel-list-item-renderer');
+      }
+    } catch (e) {}
+    if (ok || n > 60) { clearInterval(iv); try { YV.ready(); } catch (e) {} }
+  }, 150);
+})();
+
+// ---------- Shorts: our save / share / download buttons ----------
+(function () {
+  if (window.__yvShorts) return;
+  window.__yvShorts = true;
+
+  var st = document.createElement('style');
+  st.textContent =
+    '.yv-sh{position:fixed;right:14px;top:22%;z-index:2147483000;display:flex;flex-direction:column;gap:14px;align-items:center}' +
+    '.yv-sh button{all:unset;display:flex;flex-direction:column;align-items:center;gap:4px;color:#fff;font:600 11px Roboto,system-ui,sans-serif;text-shadow:0 1px 3px rgba(0,0,0,.6)}' +
+    '.yv-sh .c{width:46px;height:46px;border-radius:23px;background:rgba(30,27,58,.55);display:flex;align-items:center;justify-content:center}' +
+    '.yv-sh svg{width:24px;height:24px;stroke:#fff;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}' +
+    '.yv-sh .on svg{fill:#fff}';
+  (document.head || document.documentElement).appendChild(st);
+
+  var NS = 'http://www.w3.org/2000/svg';
+  var P = {
+    share: 'M4 12v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7 M12 16V4 M7 9l5-5 5 5',
+    download: 'M12 4v12 M7 11l5 5 5-5 M5 20h14',
+    save: 'M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z'
+  };
+  function svg(n) {
+    var el = document.createElementNS(NS, 'svg');
+    el.setAttribute('viewBox', '0 0 24 24');
+    var pa = document.createElementNS(NS, 'path');
+    pa.setAttribute('d', P[n]);
+    el.appendChild(pa);
+    return el;
+  }
+  function sid() {
+    var m = location.pathname.match(/^\/shorts\/([^\/?#]+)/);
+    return m ? m[1] : '';
+  }
+  function info() {
+    var t = '', a = '';
+    try {
+      var m = navigator.mediaSession && navigator.mediaSession.metadata;
+      if (m) { t = m.title || ''; a = m.artist || ''; }
+    } catch (e) {}
+    if (!t) t = (document.title || '').split(' - YouTube')[0];
+    return [t, a];
+  }
+  function mk(act, label) {
+    var b = document.createElement('button');
+    b.setAttribute('data-a', act);
+    var c = document.createElement('div');
+    c.className = 'c';
+    c.appendChild(svg(act));
+    b.appendChild(c);
+    var sp = document.createElement('span');
+    sp.textContent = label;
+    b.appendChild(sp);
+    return b;
+  }
+  function build() {
+    var bar = document.createElement('div');
+    bar.className = 'yv-sh';
+    bar.appendChild(mk('save', 'Save'));
+    bar.appendChild(mk('share', 'Share'));
+    bar.appendChild(mk('download', 'Download'));
+    bar.addEventListener('click', function (e) {
+      var b = e.target.closest('button');
+      if (!b) return;
+      var id = sid();
+      if (!id) return;
+      var a = b.getAttribute('data-a');
+      var inf = info();
+      if (a === 'share') {
+        YV.share('https://m.youtube.com/shorts/' + id, inf[0]);
+      } else if (a === 'download') {
+        var vd = '';
+        try { vd = (window.ytcfg && ytcfg.get && ytcfg.get('VISITOR_DATA')) || ''; } catch (x) {}
+        YV.download(id, inf[0], vd);
+      } else {
+        var on = YV.toggleSave(id, inf[0], inf[1]);
+        sync();
+        YV.toast(on ? 'Saved to your library' : 'Removed from saved');
+      }
+    });
+    return bar;
+  }
+  function sync() {
+    var bar = document.querySelector('.yv-sh');
+    if (!bar) return;
+    var sv = bar.querySelector('[data-a="save"]');
+    var saved = false;
+    try { saved = YV.isSaved(sid()); } catch (e) {}
+    sv.classList.toggle('on', saved);
+    sv.querySelector('span').textContent = saved ? 'Saved' : 'Save';
+  }
+  function hideShare() {
+    var bs = document.querySelectorAll('button[aria-label]');
+    for (var i = 0; i < bs.length; i++) {
+      var b = bs[i];
+      if (b.closest('.yv-sh')) continue;
+      if (/^share\b/i.test(b.getAttribute('aria-label') || '') && !b.closest('[role="dialog"], ytm-bottom-sheet-renderer')) {
+        var el = b;
+        var p = el.parentElement;
+        if (p && p.children.length === 1) el = p;
+        el.classList.add('yv-hide');
+      }
+    }
+  }
+  var last = '';
+  setInterval(function () {
+    try {
+      var id = sid();
+      var bar = document.querySelector('.yv-sh');
+      if (!id) { if (bar) bar.remove(); last = ''; return; }
+      if (!bar) { document.body.appendChild(build()); bar = document.querySelector('.yv-sh'); last = ''; }
+      if (id !== last) { last = id; sync(); }
+      hideShare();
+    } catch (e) {}
+  }, 700);
 })();
 
 // ---------- ads ----------
