@@ -533,6 +533,11 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun downloadImage(url: String, fallback: String, title: String) {
+            Downloader.imageUrl(applicationContext, url, fallback, title)
+        }
+
+        @JavascriptInterface
         fun download(id: String, title: String, visitorData: String) {
             runOnUiThread { showDownload(id, title, visitorData) }
         }
@@ -1575,7 +1580,7 @@ render();
       if (!first || !first.isConnected) {
         first = null;
         window.__yvFirstTry = (window.__yvFirstTry || 0) + 1;
-        if (window.__yvFirstTry % 3 === 1) first = findAllChip();   // the text search is costly: not on every tick
+        if (window.__yvFirstTry % 2 === 1) first = findAllChip();   // the text search is costly: not on every tick
         window.__yvFirst = first;
       }
     }
@@ -1974,6 +1979,147 @@ render();
   }, 150);
 })();
 
+// ---------- the first (drawer / compass) chip must never be seen ----------
+(function () {
+  setInterval(function () {
+    try {
+      var f = window.__yvFirst;
+      if (!f || !f.isConnected) return;
+      var up = f;
+      for (var u = 0; u < 3 && up && up !== document.body; u++) {
+        var sb = up.previousElementSibling;
+        while (sb) {
+          if (!sb.classList.contains('yv-gone') && sb.textContent.trim() === '' && sb.getBoundingClientRect().height < 80) sb.classList.add('yv-gone');
+          sb = sb.previousElementSibling;
+        }
+        up = up.parentElement;
+      }
+    } catch (e) {}
+  }, 300);
+})();
+
+// ---------- community posts: our own button row (like / dislike / comments / download) ----------
+(function () {
+  if (window.__yvPosts) return;
+  window.__yvPosts = true;
+  var NS = 'http://www.w3.org/2000/svg';
+  var LIKE = 'M7 11v9H4v-9z M7 11l4-8c1.5 0 2.5 1 2.5 2.5V9H19a2 2 0 0 1 2 2.3l-1.2 7A2 2 0 0 1 17.8 20H7';
+  var P = { like: LIKE, dislike: LIKE, comment: 'M4 5h16v11H9l-5 4z', download: 'M12 4v12 M7 11l5 5 5-5 M5 20h14' };
+  var RE = { like: /^like\b/i, dislike: /^dislike\b/i, comment: /comment/i };
+  function svg(n) {
+    var el = document.createElementNS(NS, 'svg');
+    el.setAttribute('viewBox', '0 0 24 24');
+    var pa = document.createElementNS(NS, 'path');
+    pa.setAttribute('d', P[n]);
+    el.appendChild(pa);
+    return el;
+  }
+  function nat(post, re) {
+    var bs = post.querySelectorAll('button[aria-label], a[aria-label]');
+    for (var i = 0; i < bs.length; i++) {
+      if (bs[i].closest('.yv-pacts')) continue;
+      if (re.test(bs[i].getAttribute('aria-label') || '')) return bs[i];
+    }
+    return null;
+  }
+  function count(b) {
+    if (!b) return '';
+    var t = ((b.innerText || '') + ' ' + ((b.parentElement && b.parentElement.innerText) || '')).replace(/\s+/g, ' ');
+    var m = t.match(/\d[\d.,]*\s?[KMB]?/);
+    return m ? m[0].trim() : '';
+  }
+  function mk(act, label, cls) {
+    var b = document.createElement('button');
+    b.className = 'yv-act' + (cls ? ' ' + cls : '');
+    b.setAttribute('data-a', act);
+    b.appendChild(svg(act));
+    var sp = document.createElement('span');
+    sp.textContent = label;
+    b.appendChild(sp);
+    return b;
+  }
+  function bestImage(post) {
+    var imgs = post.querySelectorAll('img'), best = null, bv = 0;
+    for (var i = 0; i < imgs.length; i++) {
+      var r = imgs[i].getBoundingClientRect();
+      if (r.width < 200) continue;
+      var vis = Math.min(r.right, window.innerWidth) - Math.max(r.left, 0);
+      if (vis > bv) { bv = vis; best = imgs[i]; }
+    }
+    return best;
+  }
+  function build(post) {
+    var bar = document.createElement('div');
+    bar.className = 'yv-acts yv-pacts';
+    bar.appendChild(mk('like', 'Like'));
+    bar.appendChild(mk('dislike', 'Dislike', 'yv-d'));
+    bar.appendChild(mk('comment', 'Comments'));
+    bar.appendChild(mk('download', 'Download'));
+    bar.addEventListener('click', function (e) {
+      var b = e.target.closest('.yv-act');
+      if (!b) return;
+      e.stopPropagation();
+      var a = b.getAttribute('data-a');
+      if (a === 'download') {
+        var im = bestImage(post);
+        if (!im) { YV.toast('No picture in this post'); return; }
+        var src = im.currentSrc || im.src;
+        var big = src.replace(/=[swh]\d[^?]*$/, '=s0');
+        var who = ((post.innerText || '').split('\n')[0] || 'post').slice(0, 40);
+        YV.downloadImage(big, src, who + ' post');
+      } else {
+        var n = nat(post, RE[a]);
+        if (n) n.click();
+        setTimeout(function () { sync(post); }, 400);
+      }
+    });
+    return bar;
+  }
+  function sync(post) {
+    var bar = post.querySelector('.yv-pacts');
+    if (!bar) return;
+    var l = nat(post, RE.like), d = nat(post, RE.dislike), c = nat(post, RE.comment);
+    var set = function (a, t) { var el = bar.querySelector('[data-a="' + a + '"] span'); if (el && t) el.textContent = t; };
+    bar.querySelector('[data-a="like"]').classList.toggle('on', !!l && l.getAttribute('aria-pressed') === 'true');
+    bar.querySelector('[data-a="dislike"]').classList.toggle('on', !!d && d.getAttribute('aria-pressed') === 'true');
+    set('like', count(l));
+    set('comment', count(c));
+  }
+  function hideNativeRow(post) {
+    var seed = nat(post, RE.like);
+    if (!seed) return;
+    var el = seed;
+    for (var k = 0; k < 6 && el && el !== post; k++) {
+      var n = 0, bs = el.querySelectorAll('button[aria-label], a[aria-label]');
+      for (var i = 0; i < bs.length; i++) if (RE.like.test(bs[i].getAttribute('aria-label') || '') || RE.dislike.test(bs[i].getAttribute('aria-label') || '') || RE.comment.test(bs[i].getAttribute('aria-label') || '')) n++;
+      if (el.querySelector('img') || el.getBoundingClientRect().height > 120) break;
+      if (n >= 2 && el !== seed) { el.classList.add('yv-hide'); return; }
+      el = el.parentElement;
+    }
+    var all = post.querySelectorAll('button[aria-label], a[aria-label]');
+    for (var j = 0; j < all.length; j++) {
+      var b = all[j];
+      if (b.closest('.yv-pacts')) continue;
+      var lab = b.getAttribute('aria-label') || '';
+      if (RE.like.test(lab) || RE.dislike.test(lab) || RE.comment.test(lab)) b.classList.add('yv-hide');
+    }
+  }
+  setInterval(function () {
+    try {
+      var posts = document.querySelectorAll('ytm-backstage-post-renderer, ytm-post-renderer');
+      for (var i = 0; i < posts.length; i++) {
+        var post = posts[i];
+        if (!post.querySelector('.yv-pacts')) {
+          if (!nat(post, RE.like)) continue;
+          post.appendChild(build(post));
+          hideNativeRow(post);
+        }
+        sync(post);
+      }
+    } catch (e) {}
+  }, 900);
+})();
+
 // ---------- Shorts: the site's button column is hidden, ours is drawn instead ----------
 (function () {
   if (window.__yvShorts) return;
@@ -2146,6 +2292,34 @@ render();
     }
   }
 
+  // the music / channel tile under the buttons
+  function hideTile() {
+    var imgs = document.querySelectorAll('img');
+    for (var i = 0; i < imgs.length; i++) {
+      var im = imgs[i];
+      if (im.__yvT || im.closest('.yv-sh, [role="dialog"], ytm-bottom-sheet-renderer, ytm-engagement-panel-section-list-renderer')) continue;
+      var r = im.getBoundingClientRect();
+      if (r.width > 20 && r.width < 130 && r.left > window.innerWidth * 0.65 && r.top > window.innerHeight * 0.55 && r.top < window.innerHeight) {
+        im.__yvT = 1;
+        var el = im.closest('button, a') || im.parentElement;
+        if (el) el.classList.add('yv-shh');
+      }
+    }
+  }
+
+  // our buttons must not sit on top of the comments / any panel
+  function panelOpen() {
+    var ps = document.querySelectorAll('ytm-engagement-panel, ytm-engagement-panel-section-list-renderer, ytm-bottom-sheet-renderer, [role="dialog"]');
+    for (var i = 0; i < ps.length; i++) if (ps[i].offsetHeight > 120) return true;
+    return false;
+  }
+  setInterval(function () {
+    try {
+      var b = document.querySelector('.yv-sh');
+      if (b) b.style.display = panelOpen() ? 'none' : 'flex';
+    } catch (e) {}
+  }, 250);
+
   var last = '';
   setInterval(function () {
     try {
@@ -2160,6 +2334,7 @@ render();
         try { YV.votes(id); } catch (e) {}
       }
       hideNative();
+      hideTile();
       sync();
     } catch (e) {}
   }, 700);
