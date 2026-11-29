@@ -533,6 +533,7 @@ class MainActivity : AppCompatActivity() {
         closeMini(false)
         val container = findViewById<FrameLayout>(R.id.webContainer)
         val ow = old.width.coerceAtLeast(1)
+        val oh = old.height.coerceAtLeast(1)
         miniCrop = cropPx
 
         // The playing page stays exactly where it is in the view tree (moving a WebView pauses its video).
@@ -554,22 +555,23 @@ class MainActivity : AppCompatActivity() {
         val h = w * 9 / 16
         val vh = ow * 9 / 16
         val sc = w.toFloat() / ow
-        old.evaluateJavascript(MINI_ON_JS, null)
-        old.layoutParams = FrameLayout.LayoutParams(ow, vh, Gravity.TOP or Gravity.START)
+        // no script is run in the playing page (that made it pause): the page is only scaled down and
+        // clipped to its player area, which is the 16:9 strip at the top
+        old.layoutParams = FrameLayout.LayoutParams(ow, oh, Gravity.TOP or Gravity.START)
         old.pivotX = 0f
         old.pivotY = 0f
         old.scaleX = sc
         old.scaleY = sc
         old.outlineProvider = object : ViewOutlineProvider() {
             override fun getOutline(view: View, outline: Outline) {
-                outline.setRoundRect(0, 0, view.width, view.height, dp(14) / sc)
+                outline.setRoundRect(0, miniCrop, ow, miniCrop + vh, dp(14) / sc)
             }
         }
         old.clipToOutline = true
         val tx0 = (container.width - w - dp(12)).toFloat()
         val ty0 = (container.height - h - navInset - dp(14 + 72 + 16)).toFloat()
         old.translationX = tx0
-        old.translationY = ty0
+        old.translationY = ty0 - miniCrop * sc
 
         // transparent layer on top of the video: drag, tap and the controls
         val box = FrameLayout(this)
@@ -613,7 +615,7 @@ class MainActivity : AppCompatActivity() {
                         val nx = (dx + mx).coerceIn(0f, (container.width - w).toFloat().coerceAtLeast(0f))
                         val ny = (dy + my).coerceIn(0f, (container.height - h).toFloat().coerceAtLeast(0f))
                         box.translationX = nx; box.translationY = ny
-                        miniWeb?.translationX = nx; miniWeb?.translationY = ny
+                        miniWeb?.translationX = nx; miniWeb?.translationY = ny - miniCrop * sc
                     }
                 }
                 android.view.MotionEvent.ACTION_UP -> if (!moved) {
