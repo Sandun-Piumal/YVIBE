@@ -39,8 +39,8 @@
 
                 <ImageView
                     android:layout_width="wrap_content"
-                    android:layout_height="26dp"
-                    android:layout_marginStart="10dp"
+                    android:layout_height="28dp"
+                    android:layout_marginStart="12dp"
                     android:adjustViewBounds="true"
                     android:scaleType="fitStart"
                     android:src="@drawable/yvibe_logo"
@@ -48,10 +48,9 @@
 
                 <LinearLayout
                     android:id="@+id/searchBtn"
-                    android:layout_width="0dp"
+                    android:layout_width="150dp"
                     android:layout_height="38dp"
-                    android:layout_weight="1"
-                    android:layout_marginStart="10dp"
+                    android:layout_marginStart="12dp"
                     android:gravity="center_vertical"
                     android:paddingStart="12dp"
                     android:paddingEnd="10dp"
@@ -71,11 +70,16 @@
                         android:layout_weight="1"
                         android:layout_marginStart="8dp"
                         android:text="Search YVIBE"
-                        android:textColor="#6B6890"
+                        android:textColor="#2E2A55"
                         android:textSize="14sp"
                         android:singleLine="true"
                         android:ellipsize="end" />
                 </LinearLayout>
+
+                <View
+                    android:layout_width="0dp"
+                    android:layout_height="1dp"
+                    android:layout_weight="1" />
 
                 <FrameLayout
                     android:layout_width="40dp"
