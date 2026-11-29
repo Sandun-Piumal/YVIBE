@@ -284,6 +284,7 @@ class MainActivity : AppCompatActivity() {
         tabs += tab("You", "$BASE/feed/library", R.drawable.ic_you, R.drawable.ic_you_f)
         tabs.forEachIndexed { i, t ->
             t.box.setOnClickListener {
+                if (i != 0) closeMini(true)
                 selectTab(i)
                 // Home shows the welcome page until you have actually used the app,
                 // after that it is the normal home feed.
@@ -524,36 +525,64 @@ class MainActivity : AppCompatActivity() {
         old.translationY = -miniCrop * s
         box.addView(old, FrameLayout.LayoutParams(ow, oh))
 
+        // controls (like the official player): tap shows them, they hide again after a few seconds
+        val ctl = FrameLayout(this)
+        ctl.setBackgroundColor(0x77000000)
+        ctl.visibility = View.GONE
+        val hideCtl = Runnable { ctl.visibility = View.GONE }
+        fun showCtl() {
+            ctl.visibility = View.VISIBLE
+            ctl.removeCallbacks(hideCtl)
+            ctl.postDelayed(hideCtl, 3500)
+        }
+        fun icon(res: Int, size: Int, gravity: Int, mx: Int, my: Int, onClick: () -> Unit): ImageView {
+            val v = ImageView(this)
+            v.setImageResource(res)
+            v.setPadding(dp(size / 4), dp(size / 4), dp(size / 4), dp(size / 4))
+            v.setOnClickListener { showCtl(); onClick() }
+            val l = FrameLayout.LayoutParams(dp(size), dp(size), gravity)
+            l.setMargins(mx, my, mx, my)
+            ctl.addView(v, l)
+            return v
+        }
+        icon(R.drawable.ic_mini_expand, 36, Gravity.TOP or Gravity.START, dp(2), dp(2)) { expandMini() }
+        icon(R.drawable.ic_mini_close, 36, Gravity.TOP or Gravity.END, dp(2), dp(2)) { closeMini(true) }
+        icon(R.drawable.ic_prev, 40, Gravity.CENTER, dp(-80), 0) {
+            miniWeb?.evaluateJavascript("window.__yvCtl&&window.__yvCtl('prev',0);", null)
+        }
+        val pp = icon(if (PlaybackService.playing) R.drawable.ic_pause else R.drawable.ic_play, 48, Gravity.CENTER, 0, 0) {}
+        pp.setOnClickListener {
+            showCtl()
+            miniWeb?.evaluateJavascript("(function(){var v=document.querySelector('video');if(v){v.paused?v.play():v.pause();}})();", null)
+            pp.postDelayed({ pp.setImageResource(if (PlaybackService.playing) R.drawable.ic_pause else R.drawable.ic_play) }, 400)
+        }
+        icon(R.drawable.ic_next, 40, Gravity.CENTER, dp(80), 0) {
+            miniWeb?.evaluateJavascript("window.__yvCtl&&window.__yvCtl('next',0);", null)
+        }
+
+        // drag anywhere; a plain tap shows / hides the controls
         val touch = View(this)
         var dx = 0f; var dy = 0f; var sx = 0f; var sy = 0f; var moved = false
         touch.setOnTouchListener { _, e ->
             when (e.action) {
-                android.view.MotionEvent.ACTION_DOWN -> { sx = e.rawX; sy = e.rawY; dx = box.translationX; dy = box.translationY; moved = false }
+                android.view.MotionEvent.ACTION_DOWN -> { sx = e.rawX; sy = e.rawY; dx = box.x; dy = box.y; moved = false }
                 android.view.MotionEvent.ACTION_MOVE -> {
                     val mx = e.rawX - sx; val my = e.rawY - sy
                     if (Math.abs(mx) > dp(8) || Math.abs(my) > dp(8)) moved = true
-                    if (moved) { box.translationX = dx + mx; box.translationY = dy + my }
+                    if (moved) {
+                        val par = box.parent as View
+                        box.x = (dx + mx).coerceIn(0f, (par.width - box.width).toFloat())
+                        box.y = (dy + my).coerceIn(statusTop.toFloat(), (par.height - box.height).toFloat())
+                    }
                 }
-                android.view.MotionEvent.ACTION_UP -> if (!moved) expandMini()
+                android.view.MotionEvent.ACTION_UP -> if (!moved) {
+                    if (ctl.visibility == View.VISIBLE) ctl.visibility = View.GONE else showCtl()
+                }
             }
             true
         }
         box.addView(touch, FrameLayout.LayoutParams(-1, -1))
-
-        fun btn(label: String, gravity: Int, onClick: () -> Unit) {
-            val t = TextView(this)
-            t.text = label
-            t.setTextColor(Color.WHITE)
-            t.textSize = 16f
-            t.gravity = Gravity.CENTER
-            t.setBackgroundColor(0x99000000.toInt())
-            t.setOnClickListener { onClick() }
-            box.addView(t, FrameLayout.LayoutParams(dp(40), dp(32), gravity))
-        }
-        btn("\u2715", Gravity.TOP or Gravity.END) { closeMini(true) }
-        btn("\u23EF", Gravity.BOTTOM or Gravity.END) {
-            miniWeb?.evaluateJavascript("(function(){var v=document.querySelector('video');if(v){v.paused?v.play():v.pause();}})();", null)
-        }
+        box.addView(ctl, FrameLayout.LayoutParams(-1, -1))
 
         val lp = FrameLayout.LayoutParams(w, h, Gravity.BOTTOM or Gravity.END)
         lp.rightMargin = dp(12)
@@ -632,6 +661,7 @@ class MainActivity : AppCompatActivity() {
                     hasBrowsed = true
                     getSharedPreferences("yvibe", MODE_PRIVATE).edit().putBoolean("used", true).apply()
                 }
+                if (miniWeb != null && !url.contains("/watch") && tabForUrl(url) != 0) closeMini(true)
                 if (!url.contains("/watch")) applyCrop(0.0)
                 setWatchMode(url.contains("/watch"))
                 setShortsMode(url.contains("/shorts") || url.contains("m.youtube.com/feed/"))
