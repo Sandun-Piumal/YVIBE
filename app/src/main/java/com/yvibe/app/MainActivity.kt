@@ -436,71 +436,11 @@ class MainActivity : AppCompatActivity() {
         sheet.show()
     }
 
-    private fun showDownload(id: String, title: String, visitorData: String) {
-        val ctx = applicationContext
-        val sheet = Sheet(this, title, navInset)
-        val thumbRows = listOf(
-            Sheet.Row(0, "IMAGE", "", null),
-            Sheet.Row(R.drawable.ic_dl_image, "Thumbnail", "Best quality JPG") { Downloader.thumb(ctx, id, title) }
-        )
-        sheet.setLoading("Loading video qualities...")
-        sheet.show()
-        val cookie = try { CookieManager.getInstance().getCookie("https://www.youtube.com") ?: "" } catch (e: Exception) { "" }
-        Thread {
-            var fmts: List<Downloader.Fmt> = emptyList()
-            var err = ""
-            try {
-                fmts = Downloader.fetchFormats(id, visitorData, cookie)
-            } catch (e: Exception) {
-                err = e.message ?: "unknown error"
-            }
-            runOnUiThread {
-                val rows = ArrayList<Sheet.Row>()
-                rows.addAll(thumbRows)
+    private var dl: Dl? = null
 
-                val audio = fmts.filter { it.audioOnly && it.mime.startsWith("audio/mp4") }.maxByOrNull { it.bitrate }
-                val vids = fmts.filter {
-                    !it.audioOnly && !it.hasAudio && it.mime.startsWith("video/mp4") && it.mime.contains("avc1")
-                }.groupBy { it.height }.mapValues { e -> e.value.maxByOrNull { it.bitrate }!! }
-                val videoRows = ArrayList<Sheet.Row>()
-                if (audio != null) {
-                    for (h in vids.keys.sortedDescending()) {
-                        val v = vids[h]!!
-                        val label = h.toString() + "p"
-                        videoRows.add(Sheet.Row(R.drawable.ic_dl_video, label, mb(v.size + audio.size)) {
-                            Downloader.video(ctx, id, title, label, v, audio)
-                        })
-                    }
-                }
-                for (m in fmts.filter { it.hasAudio && !it.audioOnly && it.height > 0 }) {
-                    if (vids.containsKey(m.height) && audio != null) continue
-                    val label = m.height.toString() + "p"
-                    videoRows.add(Sheet.Row(R.drawable.ic_dl_video, label, mb(m.size)) {
-                        Downloader.video(ctx, id, title, label, m, null)
-                    })
-                }
-                if (videoRows.isNotEmpty()) {
-                    rows.add(Sheet.Row(0, "VIDEO", "", null))
-                    rows.addAll(videoRows)
-                }
-                if (audio != null) {
-                    rows.add(Sheet.Row(0, "AUDIO", "", null))
-                    rows.add(Sheet.Row(R.drawable.ic_dl_audio, "Audio only (M4A)", mb(audio.size)) {
-                        Downloader.audio(ctx, id, title, audio)
-                    })
-                }
-                if (videoRows.isEmpty() && audio == null) {
-                    rows.add(Sheet.Row(0, "VIDEO / AUDIO", "", null))
-                    rows.add(
-                        Sheet.Row(
-                            R.drawable.ic_dl_video, "Not available right now",
-                            if (err.isNotEmpty()) err else "YouTube did not give a download link for this video", null
-                        )
-                    )
-                }
-                sheet.setRows(rows)
-            }
-        }.start()
+    private fun showDownload(id: String, title: String, visitorData: String) {
+        if (dl == null) dl = Dl(this, navInset)
+        dl?.start(id, title)
     }
 
     private fun applyCrop(cssPx: Double) {
@@ -656,6 +596,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        dl?.destroy()
         PlaybackService.controller = null
         PlaybackService.stop(applicationContext)
         web.destroy()
