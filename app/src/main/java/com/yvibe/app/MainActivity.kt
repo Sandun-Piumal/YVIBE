@@ -11,6 +11,7 @@ import android.graphics.Outline
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
@@ -115,11 +116,11 @@ class MainActivity : AppCompatActivity() {
         PlaybackService.controller = { action, arg ->
             runOnUiThread {
                 if (action == "close") {
-                    web.evaluateJavascript("window.__yvCtl&&window.__yvCtl('pause',0);", null)
+                    (miniWeb ?: web).evaluateJavascript("window.__yvCtl&&window.__yvCtl('pause',0);", null)
                     finishAndRemoveTask()
                     return@runOnUiThread
                 }
-                web.evaluateJavascript("window.__yvCtl&&window.__yvCtl('" + action + "'," + arg + ");", null)
+                (miniWeb ?: web).evaluateJavascript("window.__yvCtl&&window.__yvCtl('" + action + "'," + arg + ");", null)
             }
         }
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -132,6 +133,7 @@ class MainActivity : AppCompatActivity() {
                 when {
                     customView != null -> hideCustomView()
                     searchRow.visibility == View.VISIBLE -> closeSearch()
+                    watchMode && PlaybackService.playing && web.canGoBack() -> minimize()
                     web.canGoBack() -> web.goBack()
                     else -> if (PlaybackService.playing) moveTaskToBack(true) else finish()
                 }
@@ -321,18 +323,26 @@ class MainActivity : AppCompatActivity() {
     private var cropPx = 0
 
     private inner class CropBridge {
+        var isMini = false
+
         @JavascriptInterface
         fun crop(cssPx: Double) {
+            if (isMini) return
             runOnUiThread { applyCrop(cssPx) }
         }
 
         @JavascriptInterface
         fun watch(on: Boolean) {
-            runOnUiThread { setWatchMode(on) }
+            if (isMini) return
+            runOnUiThread {
+                if (on && miniWeb != null) closeMini(false)   // another video opened
+                setWatchMode(on)
+            }
         }
 
         @JavascriptInterface
         fun media(title: String, artist: String, art: String, playing: Boolean, pos: Double, dur: Double) {
+            if (!isMini && miniWeb != null) return
             PlaybackService.push(
                 applicationContext,
                 PlaybackService.State(title, artist, art, playing, pos.toLong(), dur.toLong())
@@ -420,6 +430,7 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun mediaEnd() {
+            if (!isMini && miniWeb != null) return
             PlaybackService.stop(applicationContext)
         }
 
@@ -460,6 +471,133 @@ class MainActivity : AppCompatActivity() {
         dl?.start(id, title)
     }
 
+
+    // ---------- mini player: back from a playing video keeps it playing in a small movable window ----------
+    private var miniWeb: WebView? = null
+    private var miniBox: FrameLayout? = null
+    private var miniBridge: CropBridge? = null
+    private var curBridge: CropBridge? = null
+    private var miniCrop = 0
+
+    private fun minimize() {
+        val old = web
+        val hist = old.copyBackForwardList()
+        val prev = hist.getItemAtIndex(hist.currentIndex - 1)?.url ?: BASE
+        closeMini(false)
+        val container = findViewById<FrameLayout>(R.id.webContainer)
+        val ow = old.width.coerceAtLeast(1)
+        val oh = old.height.coerceAtLeast(1)
+        miniCrop = cropPx
+        container.removeView(old)
+
+        // fresh page for browsing
+        val nw = YvWebView(this)
+        nw.setBackgroundColor(Color.TRANSPARENT)
+        container.addView(nw, 0, FrameLayout.LayoutParams(-1, -1))
+        miniBridge = curBridge
+        miniBridge?.isMini = true
+        miniWeb = old
+        web = nw
+        cropPx = 0
+        setupWebView()
+        setWatchMode(false)
+        setShortsMode(false)
+        web.loadUrl(prev)
+
+        // the small window
+        val w = dp(230)
+        val h = w * 9 / 16
+        val s = w.toFloat() / ow
+        val box = FrameLayout(this)
+        box.setBackgroundColor(Color.BLACK)
+        box.elevation = dp(10).toFloat()
+        box.outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: Outline) {
+                outline.setRoundRect(0, 0, view.width, view.height, dp(14).toFloat())
+            }
+        }
+        box.clipToOutline = true
+        old.pivotX = 0f
+        old.pivotY = 0f
+        old.scaleX = s
+        old.scaleY = s
+        old.translationY = -miniCrop * s
+        box.addView(old, FrameLayout.LayoutParams(ow, oh))
+
+        val touch = View(this)
+        var dx = 0f; var dy = 0f; var sx = 0f; var sy = 0f; var moved = false
+        touch.setOnTouchListener { _, e ->
+            when (e.action) {
+                android.view.MotionEvent.ACTION_DOWN -> { sx = e.rawX; sy = e.rawY; dx = box.translationX; dy = box.translationY; moved = false }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    val mx = e.rawX - sx; val my = e.rawY - sy
+                    if (Math.abs(mx) > dp(8) || Math.abs(my) > dp(8)) moved = true
+                    if (moved) { box.translationX = dx + mx; box.translationY = dy + my }
+                }
+                android.view.MotionEvent.ACTION_UP -> if (!moved) expandMini()
+            }
+            true
+        }
+        box.addView(touch, FrameLayout.LayoutParams(-1, -1))
+
+        fun btn(label: String, gravity: Int, onClick: () -> Unit) {
+            val t = TextView(this)
+            t.text = label
+            t.setTextColor(Color.WHITE)
+            t.textSize = 16f
+            t.gravity = Gravity.CENTER
+            t.setBackgroundColor(0x99000000.toInt())
+            t.setOnClickListener { onClick() }
+            box.addView(t, FrameLayout.LayoutParams(dp(40), dp(32), gravity))
+        }
+        btn("\u2715", Gravity.TOP or Gravity.END) { closeMini(true) }
+        btn("\u23EF", Gravity.BOTTOM or Gravity.END) {
+            miniWeb?.evaluateJavascript("(function(){var v=document.querySelector('video');if(v){v.paused?v.play():v.pause();}})();", null)
+        }
+
+        val lp = FrameLayout.LayoutParams(w, h, Gravity.BOTTOM or Gravity.END)
+        lp.rightMargin = dp(12)
+        lp.bottomMargin = navInset + dp(14 + 72 + 16)
+        findViewById<ViewGroup>(android.R.id.content).addView(box, lp)
+        miniBox = box
+    }
+
+    /** stop = true: the user closed it, so the notification goes too. */
+    private fun closeMini(stop: Boolean) {
+        val m = miniWeb ?: return
+        miniWeb = null
+        miniBridge = null
+        miniBox?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        miniBox = null
+        try { m.stopLoading(); m.destroy() } catch (e: Exception) {}
+        if (stop) PlaybackService.stop(applicationContext)
+    }
+
+    private fun expandMini() {
+        val m = miniWeb ?: return
+        val box = miniBox ?: return
+        val cur = web
+        val container = findViewById<FrameLayout>(R.id.webContainer)
+        box.removeView(m)
+        (box.parent as? ViewGroup)?.removeView(box)
+        miniBox = null
+        container.removeView(cur)
+        try { cur.stopLoading(); cur.destroy() } catch (e: Exception) {}
+        m.scaleX = 1f
+        m.scaleY = 1f
+        m.translationY = -miniCrop.toFloat()
+        val lp = FrameLayout.LayoutParams(-1, -1)
+        lp.bottomMargin = -miniCrop
+        container.addView(m, 0, lp)
+        web = m
+        curBridge = miniBridge
+        curBridge?.isMini = false
+        miniWeb = null
+        miniBridge = null
+        cropPx = miniCrop
+        setWatchMode(true)
+    }
+
     private fun applyCrop(cssPx: Double) {
         val px = (cssPx * resources.displayMetrics.density).toInt().coerceIn(0, 400)
         if (px == cropPx) return
@@ -481,11 +619,13 @@ class MainActivity : AppCompatActivity() {
             mediaPlaybackRequiresUserGesture = false
         }
 
-        web.addJavascriptInterface(CropBridge(), "YV")
+        curBridge = CropBridge()
+        web.addJavascriptInterface(curBridge!!, "YV")
 
 
         web.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                if (view !== web) return
                 progress.visibility = View.VISIBLE
                 injectCss(view)
                 if (url.startsWith("http") && !url.contains("yvibe.local") && !hasBrowsed) {
@@ -503,7 +643,7 @@ class MainActivity : AppCompatActivity() {
             }
 
             override fun onPageFinished(view: WebView, url: String) {
-                progress.visibility = View.GONE
+                if (view === web) progress.visibility = View.GONE
                 if (url.startsWith("http") && !url.contains("yvibe.local")) injectUi(view)   // not on our own welcome page
             }
 
@@ -540,6 +680,7 @@ class MainActivity : AppCompatActivity() {
 
         web.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView, newProgress: Int) {
+                if (view !== web) return
                 progress.progress = newProgress
                 injectCss(view)
             }
@@ -597,11 +738,13 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         if (::web.isInitialized) web.evaluateJavascript("window.__yvBg=false;", null)
+        miniWeb?.evaluateJavascript("window.__yvBg=false;", null)
     }
 
     override fun onPause() {
         super.onPause()
         if (::web.isInitialized) web.evaluateJavascript("window.__yvBg=true;", null)
+        miniWeb?.evaluateJavascript("window.__yvBg=true;", null)
     }
 
     override fun onStop() {
@@ -609,11 +752,13 @@ class MainActivity : AppCompatActivity() {
         web.evaluateJavascript("window.__yvBg=true;", null)
         // keep the page (and its video) running while the app is in the background
         web.onResume()
+        miniWeb?.onResume()
         web.resumeTimers()
     }
 
     override fun onDestroy() {
         dl?.destroy()
+        miniWeb?.destroy()
         PlaybackService.controller = null
         PlaybackService.stop(applicationContext)
         web.destroy()
