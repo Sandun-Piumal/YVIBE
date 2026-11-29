@@ -352,11 +352,17 @@ class MainActivity : AppCompatActivity() {
 
     private fun showSkeleton(url: String) {
         if (!url.startsWith("http") || url.contains("yvibe.local")) { hideSkeleton(); return }
-        skel.mode = when {
-            url.contains("/watch") -> 1
-            url.contains("/shorts") -> 2
-            else -> 0
-        }
+        showSkeletonMode(
+            when {
+                url.contains("/watch") -> 1
+                url.contains("/shorts") -> 2
+                else -> 0
+            }
+        )
+    }
+
+    private fun showSkeletonMode(mode: Int) {
+        skel.mode = mode
         skel.visibility = View.VISIBLE
         skelH.removeCallbacks(skelHide)
         skelH.postDelayed(skelHide, 9000)
@@ -450,6 +456,12 @@ class MainActivity : AppCompatActivity() {
         var isMini = false
 
         @JavascriptInterface
+        fun nav(mode: Int) {
+            if (isMini) return
+            runOnUiThread { showSkeletonMode(mode) }
+        }
+
+        @JavascriptInterface
         fun ready() {
             if (isMini) return
             runOnUiThread { hideSkeleton() }
@@ -513,6 +525,22 @@ class MainActivity : AppCompatActivity() {
                 false
             } else {
                 Lib.add(applicationContext, "saved", id, title, channel)
+                true
+            }
+        }
+
+        @JavascriptInterface
+        fun histShort(id: String, title: String, channel: String) {
+            Lib.add(applicationContext, "history", id, title, channel, "short")
+        }
+
+        @JavascriptInterface
+        fun toggleSaveShort(id: String, title: String, channel: String): Boolean {
+            return if (Lib.isSaved(applicationContext, id)) {
+                Lib.remove(applicationContext, "saved", id)
+                false
+            } else {
+                Lib.add(applicationContext, "saved", id, title, channel, "short")
                 true
             }
         }
@@ -1150,7 +1178,7 @@ body{padding:14px 14px 130px}
 var kind = location.hash === '#history' ? 'history' : (location.hash === '#downloads' ? 'downloads' : 'saved');
 var flt = 'all';
 var ICONS = {video:'<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9l5 3-5 3z"/></svg>', image:'<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="M4 18l5-5 4 4 3-3 4 4"/></svg>', audio:'<svg viewBox="0 0 24 24"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg>'};
-var NAMES = {video:'Video', image:'Thumbnail', audio:'Audio'};
+var NAMES = {video:'Video', image:'Image', audio:'Audio'};
 var TRASH = '<svg viewBox="0 0 24 24"><path d="M4 7h16 M9 7V4h6v3 M6 7l1 13h10l1-13 M10 11v6 M14 11v6"/></svg>';
 
 function load(k) {
@@ -1179,7 +1207,7 @@ function render() {
   var box = document.getElementById('list');
   var pills = '';
   if (kind === 'downloads') {
-    var fl = [['all', 'All'], ['video', 'Video'], ['image', 'Thumbnail'], ['audio', 'Audio']];
+    var fl = [['all', 'All'], ['video', 'Video'], ['image', 'Images'], ['audio', 'Audio']];
     pills = '<div class="pills">';
     for (var q = 0; q < fl.length; q++) pills += '<button class="pill' + (flt === fl[q][0] ? ' on' : '') + '" data-f="' + fl[q][0] + '">' + fl[q][1] + '</button>';
     pills += '</div>';
@@ -1207,9 +1235,9 @@ function render() {
            '<button class="rm" data-rm="' + esc(it.id) + '">' + TRASH + '</button></div>';
       continue;
     }
-    h += '<div class="card" data-id="' + esc(it.id) + '">' +
+    h += '<div class="card" data-id="' + esc(it.id) + '" data-short="' + (it.type === 'short' ? '1' : '') + '">' +
          '<div class="th"><img loading="lazy" src="https://i.ytimg.com/vi/' + esc(it.id) + '/mqdefault.jpg"></div>' +
-         '<div class="inf"><div class="ti">' + esc(it.title) + '</div><div class="ch">' + esc(it.channel) + '</div></div>' +
+         '<div class="inf"><div class="ti">' + esc(it.title) + '</div><div class="ch">' + (it.type === 'short' ? 'Shorts \u00b7 ' : '') + esc(it.channel) + '</div></div>' +
          '<button class="rm" data-rm="' + esc(it.id) + '">' + TRASH + '</button></div>';
   }
   box.innerHTML = h;
@@ -1228,7 +1256,7 @@ document.getElementById('list').onclick = function (e) {
   }
   var c = e.target.closest('.card');
   if (c && c.getAttribute('data-uri')) { YV.openFile(c.getAttribute('data-uri'), c.getAttribute('data-type')); return; }
-  if (c) location.href = 'https://m.youtube.com/watch?v=' + c.getAttribute('data-id');
+  if (c) location.href = 'https://m.youtube.com/' + (c.getAttribute('data-short') ? 'shorts/' : 'watch?v=') + c.getAttribute('data-id');
 };
 render();
 </script>
@@ -1625,6 +1653,7 @@ render();
     for (var k = 0; k < imgs.length; k++) {
       var img = imgs[k];
       if (onFeed) break;
+      if (img.closest('ytm-backstage-post-renderer, ytm-post-renderer')) continue;
       if (img.__yvDone || (img.__yvSmall || 0) > 3) continue;
       var ir = img.getBoundingClientRect();
       if (ir.width < 250 || ir.height < 120) { img.__yvSmall = (img.__yvSmall || 0) + 1; continue; }
@@ -1959,24 +1988,66 @@ render();
   };
 })();
 
-// ---------- tells the app when the page really has content (hides the loading placeholder) ----------
+// ---------- loading placeholder: also when the site opens a video / page without reloading ----------
 (function () {
   if (window.__yvReady) return;
   window.__yvReady = true;
-  var n = 0;
-  var iv = setInterval(function () {
-    n++;
-    var ok = false;
+  var iv = 0;
+  function arm() {
+    clearInterval(iv);
+    var n = 0, t0 = Date.now();
+    iv = setInterval(function () {
+      n++;
+      var ok = false;
+      try {
+        var v = document.querySelector('video');
+        if (location.pathname.indexOf('/watch') === 0 || location.pathname.indexOf('/shorts') === 0) {
+          ok = !!v && v.readyState >= 2;
+        } else {
+          ok = !!document.querySelector('ytm-rich-item-renderer, ytm-media-item, ytm-compact-video-renderer, ytm-video-with-context-renderer, ytm-reel-item-renderer, ytm-shorts-lockup-view-model, ytm-playlist-video-renderer, ytm-channel-list-item-renderer');
+        }
+      } catch (e) {}
+      if ((ok && Date.now() - t0 > 600) || n > 70) { clearInterval(iv); try { YV.ready(); } catch (e) {} }
+    }, 150);
+  }
+  function mode(u) { return u.indexOf('/watch') > -1 ? 1 : (u.indexOf('/shorts') > -1 ? 2 : 0); }
+  function nav(u) {
+    try { YV.nav(mode(u)); } catch (e) {}
+    arm();
+  }
+  arm();
+
+  // the address changes without a page load
+  var lastPath = location.pathname + location.search;
+  ['pushState', 'replaceState'].forEach(function (k) {
+    var orig = history[k];
+    history[k] = function () {
+      var r = orig.apply(this, arguments);
+      try {
+        var p = location.pathname + location.search;
+        if (p !== lastPath) { lastPath = p; nav(p); }
+      } catch (e) {}
+      return r;
+    };
+  });
+  window.addEventListener('popstate', function () {
+    var p = location.pathname + location.search;
+    if (p !== lastPath) { lastPath = p; nav(p); }
+  });
+
+  // a tap on a video / short: show the placeholder right away, before the site has even answered
+  document.addEventListener('click', function (e) {
     try {
-      var v = document.querySelector('video');
-      if (location.pathname.indexOf('/watch') === 0 || location.pathname.indexOf('/shorts') === 0) {
-        ok = !!v && v.readyState >= 2;
-      } else {
-        ok = !!document.querySelector('ytm-rich-item-renderer, ytm-media-item, ytm-compact-video-renderer, ytm-video-with-context-renderer, ytm-reel-item-renderer, ytm-shorts-lockup-view-model, ytm-playlist-video-renderer, ytm-channel-list-item-renderer');
-      }
-    } catch (e) {}
-    if (ok || n > 60) { clearInterval(iv); try { YV.ready(); } catch (e) {} }
-  }, 150);
+      var a = e.target.closest && e.target.closest('a[href]');
+      if (!a || a.closest('.yv-sh, .yv-acts, .yv-pacts')) return;
+      if (e.ctrlKey || e.metaKey) return;
+      var h = a.getAttribute('href') || '';
+      if (h.indexOf('/watch?v=') < 0 && h.indexOf('/shorts/') < 0) return;
+      var m = h.match(/[?&]v=([^&]+)/);
+      if (m && location.pathname.indexOf('/watch') === 0 && location.search.indexOf(m[1]) > -1) return;
+      nav(h);
+    } catch (x) {}
+  }, true);
 })();
 
 // ---------- the first (drawer / compass) chip must never be seen ----------
@@ -2085,17 +2156,30 @@ render();
     set('like', count(l));
     set('comment', count(c));
   }
-  function hideNativeRow(post) {
-    var seed = nat(post, RE.like);
-    if (!seed) return;
+  // the site's action row = the block that holds the like button and sits next to the pictures
+  function nativeRow(post) {
+    var seed = nat(post, RE.like) || nat(post, RE.comment);
+    if (!seed) return null;
     var el = seed;
-    for (var k = 0; k < 6 && el && el !== post; k++) {
-      var n = 0, bs = el.querySelectorAll('button[aria-label], a[aria-label]');
-      for (var i = 0; i < bs.length; i++) if (RE.like.test(bs[i].getAttribute('aria-label') || '') || RE.dislike.test(bs[i].getAttribute('aria-label') || '') || RE.comment.test(bs[i].getAttribute('aria-label') || '')) n++;
-      if (el.querySelector('img') || el.getBoundingClientRect().height > 120) break;
-      if (n >= 2 && el !== seed) { el.classList.add('yv-hide'); return; }
-      el = el.parentElement;
+    for (var k = 0; k < 10 && el && el !== post; k++) {
+      var par = el.parentElement;
+      if (!par) break;
+      var imgs = par.querySelectorAll('img');
+      for (var i = 0; i < imgs.length; i++) {
+        if (!el.contains(imgs[i])) return el;
+      }
+      el = par;
     }
+    return null;
+  }
+  function place(post, bar) {
+    var row = nativeRow(post);
+    if (row && row.parentElement) {
+      row.classList.add('yv-hide');
+      row.parentElement.insertBefore(bar, row);
+      return;
+    }
+    post.appendChild(bar);
     var all = post.querySelectorAll('button[aria-label], a[aria-label]');
     for (var j = 0; j < all.length; j++) {
       var b = all[j];
@@ -2110,9 +2194,8 @@ render();
       for (var i = 0; i < posts.length; i++) {
         var post = posts[i];
         if (!post.querySelector('.yv-pacts')) {
-          if (!nat(post, RE.like)) continue;
-          post.appendChild(build(post));
-          hideNativeRow(post);
+          if (!nat(post, RE.like) && !nat(post, RE.comment)) continue;
+          place(post, build(post));
         }
         sync(post);
       }
@@ -2178,6 +2261,10 @@ render();
     if (!t) t = (document.title || '').split(' - YouTube')[0];
     return [t, a];
   }
+  function chan() {
+    var c = document.querySelector('a[href^="/@"]');
+    return c ? (c.textContent || '').trim() : '';
+  }
   function nat(re) {
     var bs = document.querySelectorAll('button[aria-label]');
     for (var i = 0; i < bs.length; i++) {
@@ -2233,7 +2320,7 @@ render();
         try { vd = (window.ytcfg && ytcfg.get && ytcfg.get('VISITOR_DATA')) || ''; } catch (x) {}
         YV.download(id, inf[0], vd);
       } else {
-        var on = YV.toggleSave(id, inf[0], inf[1]);
+        var on = YV.toggleSaveShort(id, inf[0], inf[1] || chan());
         sync();
         YV.toast(on ? 'Saved to your library' : 'Removed from saved');
       }
@@ -2332,6 +2419,14 @@ render();
         bar.removeAttribute('data-votes');
         ['like', 'dislike'].forEach(function (a) { setLabel(bar, a, a === 'like' ? 'Like' : 'Dislike'); });
         try { YV.votes(id); } catch (e) {}
+        // counts as watched once it has been on screen for a moment
+        setTimeout(function () {
+          try {
+            if (sid() !== id) return;
+            var inf = info();
+            YV.histShort(id, inf[0], inf[1] || chan());
+          } catch (e) {}
+        }, 2000);
       }
       hideNative();
       hideTile();
