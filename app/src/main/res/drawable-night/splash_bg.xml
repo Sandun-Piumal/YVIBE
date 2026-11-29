@@ -1,9 +1,10 @@
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item>
         <shape android:shape="rectangle">
-            <gradient android:angle="270" android:startColor="#1E1830" android:endColor="#15121F" />
+            <solid android:color="#15121F" />
         </shape>
     </item>
-    <item android:gravity="center" android:width="260dp" android:height="83dp"
-        android:drawable="@drawable/yvibe_logo" />
+    <item>
+        <bitmap android:src="@drawable/yvibe_logo" android:gravity="center" android:filter="true" />
+    </item>
 </layer-list>
