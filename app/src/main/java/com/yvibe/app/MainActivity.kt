@@ -87,6 +87,7 @@ class MainActivity : AppCompatActivity() {
         AppCompatDelegate.setDefaultNightMode(themeMode())
         setTheme(R.style.Theme_YVIBE)          // leave the splash theme
         super.onCreate(savedInstanceState)
+        delegate.localNightMode = themeMode()   // the saved choice always wins over the phone's mode
         hasBrowsed = getSharedPreferences("yvibe", MODE_PRIVATE).getBoolean("used", false)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         setContentView(R.layout.activity_main)
@@ -2084,15 +2085,33 @@ document.getElementById('app').onclick = function (e) {
       if (!RE_HIDE.test(b.getAttribute('aria-label') || '')) continue;
       if (b.closest('ytm-comment-thread-renderer, ytm-comment-renderer, ytm-comments-entry-point-header-renderer, [role="dialog"], ytm-bottom-sheet-renderer, ytm-engagement-panel-section-list-renderer')) continue;
       var el = b;
-      for (var k = 0; k < 4; k++) {
+      for (var k = 0; k < 4 && box; k++) {
         var p = el.parentElement;
         if (!p || p.children.length !== 1) break;
+        if (p.querySelector('.yv-acts')) break;
         if (p === box || (box && p.contains(box))) break;
         if (p.querySelector('a[href^="/@"], a[href^="/channel/"], ytm-subscribe-button-renderer')) break;
         if (p.getBoundingClientRect().height > 90) break;
         el = p;
       }
       el.classList.add('yv-hide');
+    }
+  }
+
+  // the "•••" button next to Subscribe
+  function hideMore() {
+    var scope = document.querySelectorAll('ytm-slim-owner-renderer, .slim-video-action-bar-actions, ytm-slim-video-action-bar-renderer');
+    for (var i = 0; i < scope.length; i++) {
+      var bs = scope[i].querySelectorAll('button[aria-label], ytm-menu-renderer, ytm-menu button');
+      for (var j = 0; j < bs.length; j++) {
+        var b = bs[j];
+        if (b.closest('.yv-acts, .yv-hide')) continue;
+        var l = b.getAttribute('aria-label') || '';
+        if (/subscribe|bell|notification/i.test(l)) continue;
+        if (b.tagName === 'YTM-MENU-RENDERER' || /^(more|action menu|more actions|more options)/i.test(l)) {
+          if (!b.querySelector('ytm-subscribe-button-renderer, [aria-label*="ubscribe" i]')) b.classList.add('yv-hide');
+        }
+      }
     }
   }
 
@@ -2167,6 +2186,30 @@ document.getElementById('app').onclick = function (e) {
     if (j.dislikes != null) bar.querySelector('[data-a="dislike"] .n').textContent = fmt(j.dislikes);
   };
 
+  function wide(el) {
+    var w = window.innerWidth * 0.8;
+    for (var i = 0; i < 6 && el && el !== document.body; i++) {
+      if (el.getBoundingClientRect().width >= w) return el;
+      el = el.parentElement;
+    }
+    return null;
+  }
+
+  function anchorFor(box) {
+    if (box) return box;
+    var l = find(RE_LIKE);
+    var a = l ? wide(l) : null;
+    if (a) return a;
+    var ow = document.querySelector('ytm-slim-owner-renderer');
+    a = ow ? wide(ow) : null;
+    if (a) return a;
+    var m = document.querySelector('ytm-slim-video-metadata-section-renderer, ytm-slim-video-information-renderer');
+    if (m) return m;
+    var w = document.querySelector('ytm-watch, #player-control-container, ytm-player');
+    return w || null;
+  }
+
+  var hidTicks = 0;
   function tick() {
     var vid = vidId();
     var bar = document.querySelector('.yv-acts');
@@ -2176,20 +2219,25 @@ document.getElementById('app').onclick = function (e) {
     }
 
     var box = document.querySelector('.slim-video-action-bar-actions');
-    try { hideOriginals(); } catch (e) {}
+    try { hideOriginals(); hideMore(); } catch (e) {}
 
     if (!bar || !bar.isConnected || bar.getAttribute('data-vid') !== vid) {
       if (bar) bar.remove();
-      var anchor = box;
-      if (!anchor) {
-        var ow = document.querySelector('ytm-slim-owner-renderer');
-        anchor = ow ? (ow.parentElement || ow) : null;
-      }
+      var anchor = anchorFor(box);
       if (!anchor || !anchor.parentNode) return;
       bar = build(vid);
       anchor.parentNode.insertBefore(bar, anchor.nextSibling);
       try { YV.votes(vid); } catch (e) {}
     }
+    // inserted but not visible (hidden by a parent)? move it to a safer spot
+    if (bar && bar.isConnected && bar.getBoundingClientRect().height < 4) {
+      if (++hidTicks > 2) {
+        hidTicks = 0;
+        var ow2 = document.querySelector('ytm-slim-owner-renderer');
+        var t = ow2 ? wide(ow2) : null;
+        if (t && t.parentNode && t.nextSibling !== bar) t.parentNode.insertBefore(bar, t.nextSibling);
+      }
+    } else hidTicks = 0;
     try { sync(); } catch (e) {}
   }
 
