@@ -15,7 +15,11 @@ class YvWebView @JvmOverloads constructor(
 
     override fun onWindowVisibilityChanged(visibility: Int) {
         val hiding = visibility == View.GONE || visibility == View.INVISIBLE
-        if (hiding && PlaybackService.instance != null) return   // keep playing in the background
+        if (hiding && (PlaybackService.instance != null || keepAlive)) return   // keep playing in the background
         super.onWindowVisibilityChanged(visibility)
+    }
+
+    companion object {
+        @Volatile var keepAlive = false
     }
 }
