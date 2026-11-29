@@ -658,7 +658,11 @@ class MainActivity : AppCompatActivity() {
     private fun minimize() {
         val old = web
         val hist = old.copyBackForwardList()
-        val prev = hist.getItemAtIndex(hist.currentIndex - 1)?.url ?: BASE
+        var prev = BASE
+        for (i in hist.currentIndex - 1 downTo 0) {
+            val u = hist.getItemAtIndex(i)?.url ?: continue
+            if (u.startsWith("http") && !u.contains("/watch") && !u.contains("/shorts")) { prev = u; break }
+        }
         closeMini(false)
         val container = findViewById<FrameLayout>(R.id.webContainer)
         val ow = old.width.coerceAtLeast(1)
@@ -762,6 +766,15 @@ class MainActivity : AppCompatActivity() {
         box.translationX = tx0
         box.translationY = ty0
         miniBox = box
+        // the header / bottom bar change the container size right now, so place the window once the layout is final
+        container.post {
+            val tx = (container.width - w - dp(12)).toFloat()
+            val ty = (container.height - h - navInset - dp(14 + 72 + 14)).toFloat()
+            box.translationX = tx
+            box.translationY = ty
+            miniWeb?.translationX = tx
+            miniWeb?.translationY = ty - miniCrop * sc
+        }
     }
 
     /** stop = true: the user closed it, so the notification goes too. */
@@ -1961,26 +1974,34 @@ render();
   }, 150);
 })();
 
-// ---------- Shorts: our save / share / download buttons ----------
+// ---------- Shorts: the site's button column is hidden, ours is drawn instead ----------
 (function () {
   if (window.__yvShorts) return;
   window.__yvShorts = true;
 
   var st = document.createElement('style');
   st.textContent =
-    '.yv-sh{position:fixed;right:14px;top:22%;z-index:2147483000;display:flex;flex-direction:column;gap:14px;align-items:center}' +
-    '.yv-sh button{all:unset;display:flex;flex-direction:column;align-items:center;gap:4px;color:#fff;font:600 11px Roboto,system-ui,sans-serif;text-shadow:0 1px 3px rgba(0,0,0,.6)}' +
-    '.yv-sh .c{width:46px;height:46px;border-radius:23px;background:rgba(30,27,58,.55);display:flex;align-items:center;justify-content:center}' +
-    '.yv-sh svg{width:24px;height:24px;stroke:#fff;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}' +
-    '.yv-sh .on svg{fill:#fff}';
+    '.yv-sh{position:fixed;right:12px;bottom:84px;z-index:2147483000;display:flex;flex-direction:column;gap:12px;align-items:center}' +
+    '.yv-sh button{all:unset;display:flex;flex-direction:column;align-items:center;gap:3px;color:#fff;font:600 11px Roboto,system-ui,sans-serif;text-shadow:0 1px 3px rgba(0,0,0,.7)}' +
+    '.yv-sh .c{width:44px;height:44px;border-radius:22px;background:rgba(30,27,58,.55);display:flex;align-items:center;justify-content:center}' +
+    '.yv-sh svg{width:23px;height:23px;stroke:#fff;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}' +
+    '.yv-sh .d svg{transform:rotate(180deg)}' +
+    '.yv-sh .on svg{fill:#fff}' +
+    '.yv-shh{opacity:0!important;pointer-events:none!important}';
   (document.head || document.documentElement).appendChild(st);
 
   var NS = 'http://www.w3.org/2000/svg';
+  var LIKE = 'M7 11v9H4v-9z M7 11l4-8c1.5 0 2.5 1 2.5 2.5V9H19a2 2 0 0 1 2 2.3l-1.2 7A2 2 0 0 1 17.8 20H7';
   var P = {
+    like: LIKE, dislike: LIKE,
+    comment: 'M4 5h16v11H9l-5 4z',
     share: 'M4 12v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7 M12 16V4 M7 9l5-5 5 5',
     download: 'M12 4v12 M7 11l5 5 5-5 M5 20h14',
     save: 'M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z'
   };
+  var RE = { like: /^like\b/i, dislike: /^dislike\b/i, comment: /comment/i, share: /^share\b/i };
+  var RE_ALL = /^(like|dislike|share|remix)\b|comment/i;
+
   function svg(n) {
     var el = document.createElementNS(NS, 'svg');
     el.setAttribute('viewBox', '0 0 24 24');
@@ -1993,6 +2014,15 @@ render();
     var m = location.pathname.match(/^\/shorts\/([^\/?#]+)/);
     return m ? m[1] : '';
   }
+  function trim0(s) { return s.slice(-2) === '.0' ? s.slice(0, -2) : s; }
+  function fmt(n) {
+    n = +n;
+    if (!isFinite(n)) return '';
+    if (n >= 1e9) return trim0((n / 1e9).toFixed(1)) + 'B';
+    if (n >= 1e6) return trim0((n / 1e6).toFixed(n >= 1e7 ? 0 : 1)) + 'M';
+    if (n >= 1e3) return trim0((n / 1e3).toFixed(n >= 1e4 ? 0 : 1)) + 'K';
+    return String(n);
+  }
   function info() {
     var t = '', a = '';
     try {
@@ -2002,9 +2032,25 @@ render();
     if (!t) t = (document.title || '').split(' - YouTube')[0];
     return [t, a];
   }
-  function mk(act, label) {
+  function nat(re) {
+    var bs = document.querySelectorAll('button[aria-label]');
+    for (var i = 0; i < bs.length; i++) {
+      if (bs[i].closest('.yv-sh')) continue;
+      if (re.test(bs[i].getAttribute('aria-label') || '')) return bs[i];
+    }
+    return null;
+  }
+  function nativeCount(b) {
+    if (!b) return '';
+    var t = ((b.innerText || '') + ' ' + ((b.parentElement && b.parentElement.innerText) || '')).replace(/\s+/g, ' ');
+    var m = t.match(/\d[\d.,]*\s?[KMB]?/);
+    return m ? m[0].trim() : '';
+  }
+
+  function mk(act, label, cls) {
     var b = document.createElement('button');
     b.setAttribute('data-a', act);
+    if (cls) b.className = cls;
     var c = document.createElement('div');
     c.className = 'c';
     c.appendChild(svg(act));
@@ -2017,9 +2063,12 @@ render();
   function build() {
     var bar = document.createElement('div');
     bar.className = 'yv-sh';
-    bar.appendChild(mk('save', 'Save'));
+    bar.appendChild(mk('like', 'Like'));
+    bar.appendChild(mk('dislike', 'Dislike', 'd'));
+    bar.appendChild(mk('comment', 'Comments'));
     bar.appendChild(mk('share', 'Share'));
     bar.appendChild(mk('download', 'Download'));
+    bar.appendChild(mk('save', 'Save'));
     bar.addEventListener('click', function (e) {
       var b = e.target.closest('button');
       if (!b) return;
@@ -2027,7 +2076,11 @@ render();
       if (!id) return;
       var a = b.getAttribute('data-a');
       var inf = info();
-      if (a === 'share') {
+      if (a === 'like' || a === 'dislike' || a === 'comment') {
+        var n = nat(RE[a]);
+        if (n) n.click();
+        setTimeout(sync, 400);
+      } else if (a === 'share') {
         YV.share('https://m.youtube.com/shorts/' + id, inf[0]);
       } else if (a === 'download') {
         var vd = '';
@@ -2041,28 +2094,58 @@ render();
     });
     return bar;
   }
+  function setLabel(bar, a, txt) {
+    var el = bar.querySelector('[data-a="' + a + '"] span');
+    if (el && txt) el.textContent = txt;
+  }
   function sync() {
     var bar = document.querySelector('.yv-sh');
     if (!bar) return;
+    var l = nat(RE.like), d = nat(RE.dislike), c = nat(RE.comment);
+    bar.querySelector('[data-a="like"]').classList.toggle('on', !!l && l.getAttribute('aria-pressed') === 'true');
+    bar.querySelector('[data-a="dislike"]').classList.toggle('on', !!d && d.getAttribute('aria-pressed') === 'true');
+    if (!bar.getAttribute('data-votes')) setLabel(bar, 'like', nativeCount(l));
+    setLabel(bar, 'comment', nativeCount(c));
     var sv = bar.querySelector('[data-a="save"]');
     var saved = false;
     try { saved = YV.isSaved(sid()); } catch (e) {}
     sv.classList.toggle('on', saved);
     sv.querySelector('span').textContent = saved ? 'Saved' : 'Save';
   }
-  function hideShare() {
-    var bs = document.querySelectorAll('button[aria-label]');
-    for (var i = 0; i < bs.length; i++) {
-      var b = bs[i];
-      if (b.closest('.yv-sh')) continue;
-      if (/^share\b/i.test(b.getAttribute('aria-label') || '') && !b.closest('[role="dialog"], ytm-bottom-sheet-renderer')) {
-        var el = b;
-        var p = el.parentElement;
-        if (p && p.children.length === 1) el = p;
-        el.classList.add('yv-hide');
-      }
+
+  // like / dislike counts
+  var prevVotes = window.__yvVotes;
+  window.__yvVotes = function (vid, j) {
+    if (prevVotes) { try { prevVotes(vid, j); } catch (e) {} }
+    var bar = document.querySelector('.yv-sh');
+    if (!bar || vid !== sid() || !j) return;
+    if (j.likes != null) { bar.setAttribute('data-votes', '1'); setLabel(bar, 'like', fmt(j.likes)); }
+    if (j.dislikes != null) setLabel(bar, 'dislike', fmt(j.dislikes));
+  };
+
+  // hide the site's own button column (the whole column, so no stray labels stay behind)
+  function hideNative() {
+    var seed = nat(RE.like) || nat(RE.share);
+    if (!seed || seed.closest('.yv-shh')) return;
+    var el = seed;
+    for (var k = 0; k < 8 && el && el !== document.body; k++) {
+      var cnt = 0, bs = el.querySelectorAll('button[aria-label]');
+      for (var i = 0; i < bs.length; i++) if (RE_ALL.test(bs[i].getAttribute('aria-label') || '')) cnt++;
+      var tall = el.getBoundingClientRect().height > window.innerHeight * 0.8;
+      if (el.querySelector('a[href^="/@"], ytm-subscribe-button-renderer') || tall) break;
+      if (cnt >= 3) { el.classList.add('yv-shh'); return; }
+      el = el.parentElement;
+    }
+    var all = document.querySelectorAll('button[aria-label]');
+    for (var j = 0; j < all.length; j++) {
+      var b = all[j];
+      if (b.closest('.yv-sh') || !RE_ALL.test(b.getAttribute('aria-label') || '')) continue;
+      if (b.closest('[role="dialog"], ytm-bottom-sheet-renderer, ytm-comment-thread-renderer')) continue;
+      var w = b.parentElement && b.parentElement.children.length === 1 ? b.parentElement : b;
+      w.classList.add('yv-shh');
     }
   }
+
   var last = '';
   setInterval(function () {
     try {
@@ -2070,8 +2153,14 @@ render();
       var bar = document.querySelector('.yv-sh');
       if (!id) { if (bar) bar.remove(); last = ''; return; }
       if (!bar) { document.body.appendChild(build()); bar = document.querySelector('.yv-sh'); last = ''; }
-      if (id !== last) { last = id; sync(); }
-      hideShare();
+      if (id !== last) {
+        last = id;
+        bar.removeAttribute('data-votes');
+        ['like', 'dislike'].forEach(function (a) { setLabel(bar, a, a === 'like' ? 'Like' : 'Dislike'); });
+        try { YV.votes(id); } catch (e) {}
+      }
+      hideNative();
+      sync();
     } catch (e) {}
   }, 700);
 })();
