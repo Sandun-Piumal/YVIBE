@@ -29,6 +29,10 @@ class Sheet(private val act: Activity, title: String, private val bottomInset: I
 
     private fun dp(v: Int) = (v * act.resources.displayMetrics.density).toInt()
 
+    private val night = (act.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+        android.content.res.Configuration.UI_MODE_NIGHT_YES
+    private fun c(light: String, dark: String) = Color.parseColor(if (night) dark else light)
+
     private class MaxScroll(ctx: Context, private val maxH: Int) : ScrollView(ctx) {
         override fun onMeasure(w: Int, h: Int) {
             super.onMeasure(w, View.MeasureSpec.makeMeasureSpec(maxH, View.MeasureSpec.AT_MOST))
@@ -39,7 +43,7 @@ class Sheet(private val act: Activity, title: String, private val bottomInset: I
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
         root.orientation = LinearLayout.VERTICAL
         val bg = GradientDrawable()
-        bg.setColor(Color.WHITE)
+        bg.setColor(c("#FFFFFF", "#1E1A2E"))
         val r = dp(28).toFloat()
         bg.cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
         root.background = bg
@@ -47,7 +51,7 @@ class Sheet(private val act: Activity, title: String, private val bottomInset: I
 
         val handle = View(act)
         val hb = GradientDrawable()
-        hb.setColor(Color.parseColor("#D9D3EE"))
+        hb.setColor(c("#D9D3EE", "#3A3556"))
         hb.cornerRadius = dp(2).toFloat()
         handle.background = hb
         val hlp = LinearLayout.LayoutParams(dp(42), dp(4))
@@ -57,7 +61,7 @@ class Sheet(private val act: Activity, title: String, private val bottomInset: I
 
         val t = TextView(act)
         t.text = title
-        t.setTextColor(Color.parseColor("#1E1B3A"))
+        t.setTextColor(c("#1E1B3A", "#F1ECFF"))
         t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
         t.setTypeface(Typeface.DEFAULT, Typeface.BOLD)
         t.maxLines = 2
@@ -94,7 +98,7 @@ class Sheet(private val act: Activity, title: String, private val bottomInset: I
         l.addView(pb, LinearLayout.LayoutParams(dp(26), dp(26)))
         val tv = TextView(act)
         tv.text = text
-        tv.setTextColor(Color.parseColor("#6B6890"))
+        tv.setTextColor(c("#6B6890", "#A9A5C9"))
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
         tv.setPadding(dp(14), 0, 0, 0)
         l.addView(tv)
@@ -150,14 +154,14 @@ class Sheet(private val act: Activity, title: String, private val bottomInset: I
         col.setPadding(dp(14), 0, 0, 0)
         val a = TextView(act)
         a.text = r.label
-        a.setTextColor(Color.parseColor("#1E1B3A"))
+        a.setTextColor(c("#1E1B3A", "#F1ECFF"))
         a.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
         a.setTypeface(Typeface.DEFAULT, Typeface.BOLD)
         col.addView(a)
         if (r.sub.isNotEmpty()) {
             val b = TextView(act)
             b.text = r.sub
-            b.setTextColor(Color.parseColor("#6B6890"))
+            b.setTextColor(c("#6B6890", "#A9A5C9"))
             b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             col.addView(b)
         }
