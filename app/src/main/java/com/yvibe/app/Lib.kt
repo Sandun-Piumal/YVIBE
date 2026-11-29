@@ -22,12 +22,12 @@ object Lib {
     }
 
     /** Adds to the top (an older copy of the same video is replaced). */
-    fun add(c: Context, kind: String, id: String, title: String, channel: String) {
+    fun add(c: Context, kind: String, id: String, title: String, channel: String, type: String = "") {
         val old = get(c, kind)
         val out = JSONArray()
         out.put(
             JSONObject().put("id", id).put("title", title).put("channel", channel)
-                .put("ts", System.currentTimeMillis())
+                .put("ts", System.currentTimeMillis()).apply { if (type.isNotEmpty()) put("type", type) }
         )
         for (i in 0 until old.length()) {
             val o = old.getJSONObject(i)
