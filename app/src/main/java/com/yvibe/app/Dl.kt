@@ -253,6 +253,9 @@ class Dl(private val act: Activity, private val inset: Int) {
         }
 
         @JavascriptInterface
+        fun dlStage(m: String) { handler.post { if (!done && sheet != null) sheet?.setLoading(m) } }
+
+        @JavascriptInterface
         fun dlFormats(json: String) { handler.post { onFormats(json) } }
 
         @JavascriptInterface
