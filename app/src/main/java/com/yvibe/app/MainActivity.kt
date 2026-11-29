@@ -212,6 +212,7 @@ class MainActivity : AppCompatActivity() {
             m.menu.add(0, 1, 1, "Subscriptions")
             m.menu.add(0, 6, 2, "Saved videos")
             m.menu.add(0, 2, 2, "Watch history")
+            m.menu.add(0, 7, 2, "Downloads")
             m.menu.add(0, 3, 3, "Playlists")
             m.menu.add(0, 4, 4, "Liked videos")
             m.menu.add(0, 5, 5, "Watch later")
@@ -221,6 +222,7 @@ class MainActivity : AppCompatActivity() {
                     1 -> "$BASE/feed/subscriptions"
                     2 -> LIB_URL + "#history"
                     6 -> LIB_URL
+                    7 -> LIB_URL + "#downloads"
                     3 -> "$BASE/feed/library"
                     4 -> "$BASE/playlist?list=LL"
                     else -> "$BASE/playlist?list=WL"
@@ -342,6 +344,21 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun libRemove(kind: String, id: String) { Lib.remove(applicationContext, kind, id) }
+
+        @JavascriptInterface
+        fun openFile(uri: String, kind: String) {
+            runOnUiThread {
+                try {
+                    val mime = when (kind) { "video" -> "video/*"; "image" -> "image/*"; else -> "audio/*" }
+                    val i = android.content.Intent(android.content.Intent.ACTION_VIEW)
+                    i.setDataAndType(android.net.Uri.parse(uri), mime)
+                    i.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    startActivity(i)
+                } catch (e: Exception) {
+                    android.widget.Toast.makeText(applicationContext, "Cannot open this file (moved or deleted?)", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
 
         @JavascriptInterface
         fun libClear(kind: String) { Lib.clear(applicationContext, kind) }
@@ -740,6 +757,11 @@ body{padding:14px 14px 130px}
 .ch{font-size:12px;color:#6B6890;margin-top:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .rm{flex:0 0 36px;align-self:center;height:36px;border-radius:18px;border:0;background:#F4F0FF;padding:0}
 .rm svg{width:18px;height:18px;stroke:#7C3AED;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.pills{display:flex;gap:8px;margin:0 4px 10px;flex-wrap:wrap}
+.pill{padding:6px 14px;border-radius:16px;background:rgba(255,255,255,.92);border:1px solid #E4DBFB;font-size:12.5px;font-weight:600;color:#6B6890;font-family:inherit}
+.pill.on{background:#EDE5FF;color:#5B21B6;border-color:#C9B6FA}
+.ic{flex:0 0 64px;height:64px;border-radius:14px;background:#EDE5FF;display:flex;align-items:center;justify-content:center;align-self:center}
+.ic svg{width:28px;height:28px;stroke:#7C3AED;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .empty{text-align:center;color:#6B6890;margin-top:80px;font-size:15px;line-height:1.6;padding:0 20px}
 .empty b{display:block;color:#1E1B3A;font-size:19px;margin-bottom:6px}
 </style>
@@ -748,10 +770,14 @@ body{padding:14px 14px 130px}
 <div class="tabs">
   <button class="tab" id="t-saved">Saved</button>
   <button class="tab" id="t-history">History</button>
+  <button class="tab" id="t-downloads">Downloads</button>
 </div>
 <div id="list"></div>
 <script>
-var kind = location.hash === '#history' ? 'history' : 'saved';
+var kind = location.hash === '#history' ? 'history' : (location.hash === '#downloads' ? 'downloads' : 'saved');
+var flt = 'all';
+var ICONS = {video:'<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9l5 3-5 3z"/></svg>', image:'<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="M4 18l5-5 4 4 3-3 4 4"/></svg>', audio:'<svg viewBox="0 0 24 24"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg>'};
+var NAMES = {video:'Video', image:'Thumbnail', audio:'Audio'};
 var TRASH = '<svg viewBox="0 0 24 24"><path d="M4 7h16 M9 7V4h6v3 M6 7l1 13h10l1-13 M10 11v6 M14 11v6"/></svg>';
 
 function load(k) {
@@ -774,22 +800,39 @@ function dayLabel(ts) {
 function render() {
   document.getElementById('t-saved').className = 'tab' + (kind === 'saved' ? ' on' : '');
   document.getElementById('t-history').className = 'tab' + (kind === 'history' ? ' on' : '');
+  document.getElementById('t-downloads').className = 'tab' + (kind === 'downloads' ? ' on' : '');
   var items = load(kind);
+  if (kind === 'downloads' && flt !== 'all') items = items.filter(function (x) { return x.channel === flt; });
   var box = document.getElementById('list');
+  var pills = '';
+  if (kind === 'downloads') {
+    var fl = [['all', 'All'], ['video', 'Video'], ['image', 'Thumbnail'], ['audio', 'Audio']];
+    pills = '<div class="pills">';
+    for (var q = 0; q < fl.length; q++) pills += '<button class="pill' + (flt === fl[q][0] ? ' on' : '') + '" data-f="' + fl[q][0] + '">' + fl[q][1] + '</button>';
+    pills += '</div>';
+  }
   if (!items.length) {
+    if (kind === 'downloads') { box.innerHTML = pills + '<div class="empty"><b>No downloads</b>Videos, thumbnails and audio you download will be listed here.</div>'; return; }
     box.innerHTML = kind === 'saved'
       ? '<div class="empty"><b>Nothing saved yet</b>Tap Save under a video and it will show up here.</div>'
       : '<div class="empty"><b>No watch history</b>Videos you watch will be listed here.</div>';
     return;
   }
-  var h = '<div class="bar"><span class="cnt">' + items.length + (items.length === 1 ? ' video' : ' videos') +
-          '</span><button class="clear" id="clr">' + (kind === 'saved' ? 'Remove all' : 'Clear history') + '</button></div>';
+  var h = pills + '<div class="bar"><span class="cnt">' + items.length + (kind === 'downloads' ? (items.length === 1 ? ' file' : ' files') : (items.length === 1 ? ' video' : ' videos')) +
+          '</span><button class="clear" id="clr">' + (kind === 'saved' ? 'Remove all' : (kind === 'downloads' ? 'Clear list' : 'Clear history')) + '</button></div>';
   var lastDay = '';
   for (var i = 0; i < items.length; i++) {
     var it = items[i];
     if (kind === 'history') {
       var dl = dayLabel(it.ts);
       if (dl !== lastDay) { lastDay = dl; h += '<div class="day">' + esc(dl) + '</div>'; }
+    }
+    if (kind === 'downloads') {
+      h += '<div class="card" data-uri="' + esc(it.id) + '" data-type="' + esc(it.channel) + '">' +
+           '<div class="ic">' + (ICONS[it.channel] || ICONS.video) + '</div>' +
+           '<div class="inf"><div class="ti">' + esc(it.title) + '</div><div class="ch">' + (NAMES[it.channel] || '') + ' \u00b7 ' + esc(dayLabel(it.ts)) + '</div></div>' +
+           '<button class="rm" data-rm="' + esc(it.id) + '">' + TRASH + '</button></div>';
+      continue;
     }
     h += '<div class="card" data-id="' + esc(it.id) + '">' +
          '<div class="th"><img loading="lazy" src="https://i.ytimg.com/vi/' + esc(it.id) + '/mqdefault.jpg"></div>' +
@@ -800,14 +843,18 @@ function render() {
 }
 document.getElementById('t-saved').onclick = function () { kind = 'saved'; history.replaceState(null, '', '#saved'); render(); };
 document.getElementById('t-history').onclick = function () { kind = 'history'; history.replaceState(null, '', '#history'); render(); };
+document.getElementById('t-downloads').onclick = function () { kind = 'downloads'; history.replaceState(null, '', '#downloads'); render(); };
 document.getElementById('list').onclick = function (e) {
+  var pl = e.target.closest('.pill');
+  if (pl) { flt = pl.getAttribute('data-f'); render(); return; }
   var rm = e.target.closest('.rm');
   if (rm) { YV.libRemove(kind, rm.getAttribute('data-rm')); render(); return; }
   if (e.target.closest('#clr')) {
-    if (confirm(kind === 'saved' ? 'Remove all saved videos?' : 'Clear your watch history?')) { YV.libClear(kind); render(); }
+    if (confirm(kind === 'saved' ? 'Remove all saved videos?' : (kind === 'downloads' ? 'Clear the downloads list? (files stay in your gallery)' : 'Clear your watch history?'))) { YV.libClear(kind); render(); }
     return;
   }
   var c = e.target.closest('.card');
+  if (c && c.getAttribute('data-uri')) { YV.openFile(c.getAttribute('data-uri'), c.getAttribute('data-type')); return; }
   if (c) location.href = 'https://m.youtube.com/watch?v=' + c.getAttribute('data-id');
 };
 render();
