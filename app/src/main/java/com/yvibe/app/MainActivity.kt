@@ -151,7 +151,7 @@ class MainActivity : AppCompatActivity() {
                 when {
                     customView != null -> hideCustomView()
                     searchRow.visibility == View.VISIBLE -> closeSearch()
-                    watchMode && PlaybackService.playing && web.canGoBack() -> minimize()
+                    watchMode && pf("mini") && PlaybackService.playing && web.canGoBack() -> minimize()
                     web.canGoBack() -> web.goBack()
                     else -> if (PlaybackService.playing) moveTaskToBack(true) else finish()
                 }
@@ -373,6 +373,10 @@ class MainActivity : AppCompatActivity() {
         skel.visibility = View.GONE
     }
 
+    /** App settings (true = on). Keys: bg, mini, hist */
+    private fun pf(k: String, d: Boolean = true) =
+        getSharedPreferences("yvibe", MODE_PRIVATE).getBoolean("s_" + k, d)
+
     private fun imm() = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
 
     private fun openSearch() {
@@ -410,7 +414,7 @@ class MainActivity : AppCompatActivity() {
         tabs += tab("Home", BASE, R.drawable.ic_home, R.drawable.ic_home_f)
         tabs += tab("Shorts", "$BASE/shorts", R.drawable.ic_shorts, R.drawable.ic_shorts_f)
         tabs += tab("Subs", LIB_URL, R.drawable.ic_saved, R.drawable.ic_saved_f)
-        tabs += tab("You", "$BASE/feed/library", R.drawable.ic_you, R.drawable.ic_you_f)
+        tabs += tab("You", SETTINGS_URL, R.drawable.ic_settings, R.drawable.ic_settings_f)
         tabs.forEachIndexed { i, t ->
             t.box.setOnClickListener {
                 if (i != 0) closeMini(true)
@@ -440,9 +444,10 @@ class MainActivity : AppCompatActivity() {
         val path = Uri.parse(url).path ?: "/"
         return when {
             url.contains("yvibe.local/library") -> 2
+            url.contains("yvibe.local/settings") -> 3
             path.startsWith("/shorts") -> 1
             path.startsWith("/feed/library") || path.startsWith("/feed/history") ||
-                path.startsWith("/playlist") -> 3
+                path.startsWith("/playlist") -> -1
             else -> 0
         }
     }
@@ -485,10 +490,55 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun media(title: String, artist: String, art: String, playing: Boolean, pos: Double, dur: Double) {
             if (!isMini && miniWeb != null) return
+            if (!pf("bg")) return
             PlaybackService.push(
                 applicationContext,
                 PlaybackService.State(title, artist, art, playing, pos.toLong(), dur.toLong())
             )
+        }
+
+        @JavascriptInterface
+        fun setGet(): String {
+            val ver = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "" } catch (e: Exception) { "" }
+            return JSONObject().put("bg", pf("bg")).put("mini", pf("mini")).put("hist", pf("hist")).put("ver", ver).toString()
+        }
+
+        @JavascriptInterface
+        fun setPut(key: String, v: Boolean) {
+            getSharedPreferences("yvibe", MODE_PRIVATE).edit().putBoolean("s_" + key, v).apply()
+        }
+
+        @JavascriptInterface
+        fun clearData(kind: String) {
+            when (kind) {
+                "history", "saved", "downloads" -> Lib.clear(applicationContext, kind)
+                "recents" -> getSharedPreferences("yvibe", MODE_PRIVATE).edit().remove("recents").apply()
+                "cache" -> runOnUiThread {
+                    web.clearCache(true)
+                    cacheDir.listFiles()?.forEach { if (it.name != "yvstream") it.deleteRecursively() }
+                }
+            }
+            runOnUiThread { Toast.makeText(this@MainActivity, "Done", Toast.LENGTH_SHORT).show() }
+        }
+
+        @JavascriptInterface
+        fun notifSettings() {
+            runOnUiThread {
+                try {
+                    startActivity(
+                        Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                            .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName)
+                    )
+                } catch (e: Exception) {
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun resetWelcome() {
+            hasBrowsed = false
+            getSharedPreferences("yvibe", MODE_PRIVATE).edit().putBoolean("used", false).apply()
+            runOnUiThread { Toast.makeText(this@MainActivity, "The welcome page will show on Home", Toast.LENGTH_SHORT).show() }
         }
 
         @JavascriptInterface
@@ -531,6 +581,7 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun histShort(id: String, title: String, channel: String) {
+            if (!pf("hist")) return
             Lib.add(applicationContext, "history", id, title, channel, "short")
         }
 
@@ -547,6 +598,7 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun hist(id: String, title: String, channel: String) {
+            if (!pf("hist")) return
             Lib.add(applicationContext, "history", id, title, channel)
         }
 
@@ -910,6 +962,11 @@ class MainActivity : AppCompatActivity() {
                         "text/html", "utf-8", ByteArrayInputStream(WELCOME_HTML.toByteArray(Charsets.UTF_8))
                     )
                 }
+                if (u.startsWith(SETTINGS_URL)) {
+                    return WebResourceResponse(
+                        "text/html", "utf-8", ByteArrayInputStream(SETTINGS_HTML.toByteArray(Charsets.UTF_8))
+                    )
+                }
                 if (u.startsWith(LIB_URL)) {
                     return WebResourceResponse(
                         "text/html", "utf-8", ByteArrayInputStream(LIB_HTML.toByteArray(Charsets.UTF_8))
@@ -999,17 +1056,19 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
-        if (::web.isInitialized) web.evaluateJavascript("window.__yvBg=true;", null)
-        miniWeb?.evaluateJavascript("window.__yvBg=true;", null)
+        if (::web.isInitialized) web.evaluateJavascript("window.__yvBg=" + pf("bg") + ";", null)
+        miniWeb?.evaluateJavascript("window.__yvBg=" + pf("bg") + ";", null)
     }
 
     override fun onStop() {
         super.onStop()
-        web.evaluateJavascript("window.__yvBg=true;", null)
-        // keep the page (and its video) running while the app is in the background
-        web.onResume()
-        miniWeb?.onResume()
-        web.resumeTimers()
+        if (pf("bg")) {
+            web.evaluateJavascript("window.__yvBg=true;", null)
+            // keep the page (and its video) running while the app is in the background
+            web.onResume()
+            miniWeb?.onResume()
+            web.resumeTimers()
+        }
     }
 
     override fun onDestroy() {
@@ -1264,7 +1323,129 @@ render();
 </html>
 """
 
+
+        const val SETTINGS_HTML = """
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:#F4F0FF;font-family:Roboto,system-ui,sans-serif;color:#1E1B3A}
+body{padding:14px 14px 130px}
+h1{font-size:24px;margin:6px 6px 14px}
+.sec{font-size:12.5px;font-weight:700;letter-spacing:.6px;color:#6B6890;margin:20px 8px 8px;text-transform:uppercase}
+.card{background:#fff;border-radius:20px;box-shadow:0 4px 14px rgba(124,58,237,.10);overflow:hidden}
+.row{display:flex;align-items:center;gap:12px;padding:14px 16px;border-top:1px solid #F0EAFF;min-height:60px}
+.row:first-child{border-top:0}
+.row:active{background:#F8F5FF}
+.ic{flex:0 0 38px;height:38px;border-radius:12px;background:#EDE5FF;display:flex;align-items:center;justify-content:center}
+.ic svg{width:20px;height:20px;stroke:#7C3AED;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.tx{flex:1;min-width:0}
+.t{font-size:15px;font-weight:600}
+.s{font-size:12.5px;color:#6B6890;margin-top:2px;line-height:1.35}
+.go{color:#B6A6E8;font-size:20px}
+.red .t{color:#B3261E}
+.red .ic{background:#FDECEA}
+.red .ic svg{stroke:#B3261E}
+.sw{flex:0 0 46px;height:28px;border-radius:14px;background:#D9D0F0;position:relative;transition:background .2s}
+.sw:after{content:'';position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:11px;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25);transition:transform .2s}
+.on .sw{background:linear-gradient(135deg,#5B21B6,#7C3AED)}
+.on .sw:after{transform:translateX(18px)}
+.ver{text-align:center;color:#6B6890;font-size:12.5px;margin:22px 0 0}
+</style>
+</head>
+<body>
+<h1>Settings</h1>
+<div id="app"></div>
+<script>
+var I = {
+  play: '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>',
+  mini: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="14" rx="3"/><rect x="12" y="11" width="7" height="5" rx="1.5"/></svg>',
+  hist: '<svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.5-5.8 M4 4v4h4 M12 8v4l3 2"/></svg>',
+  trash: '<svg viewBox="0 0 24 24"><path d="M4 7h16 M9 7V4h6v3 M6 7l1 13h10l1-13 M10 11v6 M14 11v6"/></svg>',
+  save: '<svg viewBox="0 0 24 24"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z"/></svg>',
+  dl: '<svg viewBox="0 0 24 24"><path d="M12 4v12 M7 11l5 5 5-5 M5 20h14"/></svg>',
+  user: '<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/></svg>',
+  list: '<svg viewBox="0 0 24 24"><path d="M4 6h12 M4 12h12 M4 18h8 M18 14v6 M15 17h6"/></svg>',
+  like: '<svg viewBox="0 0 24 24"><path d="M7 11v9H4v-9z M7 11l4-8c1.5 0 2.5 1 2.5 2.5V9H19a2 2 0 0 1 2 2.3l-1.2 7A2 2 0 0 1 17.8 20H7"/></svg>',
+  clock: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
+  bell: '<svg viewBox="0 0 24 24"><path d="M6 17V11a6 6 0 0 1 12 0v6l2 2H4z M10 21h4"/></svg>',
+  broom: '<svg viewBox="0 0 24 24"><path d="M5 20l5-9 4 2-3 7z M14 4l6 6"/></svg>',
+  hi: '<svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7 M5 10v10h14V10"/></svg>'
+};
+var S = {};
+try { S = JSON.parse(YV.setGet()); } catch (e) {}
+
+function toggle(key, icon, title, sub) {
+  return '<div class="row' + (S[key] ? ' on' : '') + '" data-tg="' + key + '"><div class="ic">' + I[icon] + '</div>' +
+    '<div class="tx"><div class="t">' + title + '</div><div class="s">' + sub + '</div></div><div class="sw"></div></div>';
+}
+function act(id, icon, title, sub, cls) {
+  return '<div class="row ' + (cls || '') + '" data-act="' + id + '"><div class="ic">' + I[icon] + '</div>' +
+    '<div class="tx"><div class="t">' + title + '</div>' + (sub ? '<div class="s">' + sub + '</div>' : '') + '</div><div class="go">›</div></div>';
+}
+function sec(t) { return '<div class="sec">' + t + '</div>'; }
+
+document.getElementById('app').innerHTML =
+  sec('Playback') + '<div class="card">' +
+    toggle('bg', 'play', 'Background play', 'Keep playing when you leave the app or turn the screen off') +
+    toggle('mini', 'mini', 'Mini player', 'Going back from a playing video keeps it in a small window') +
+  '</div>' +
+  sec('Downloads') + '<div class="card">' +
+    act('downloads', 'dl', 'Downloaded files', 'Videos: Movies/YVIBE · Audio: Music/YVIBE · Images: Pictures/YVIBE') +
+  '</div>' +
+  sec('YouTube account') + '<div class="card">' +
+    act('u:https://m.youtube.com/feed/library', 'user', 'Your account and library', 'Sign in, history, playlists') +
+    act('u:https://m.youtube.com/playlist?list=LL', 'like', 'Liked videos', '') +
+    act('u:https://m.youtube.com/playlist?list=WL', 'clock', 'Watch later', '') +
+    act('u:https://m.youtube.com/feed/subscriptions', 'list', 'Subscriptions', '') +
+  '</div>' +
+  sec('Notifications') + '<div class="card">' +
+    act('notif', 'bell', 'Notification settings', 'Allow or block the player notification') +
+  '</div>' +
+  sec('Privacy and storage') + '<div class="card">' +
+    toggle('hist', 'hist', 'Save watch history', 'Videos and Shorts you watch are listed in History') +
+    act('c:history', 'trash', 'Clear watch history', '', 'red') +
+    act('c:saved', 'trash', 'Clear saved videos', '', 'red') +
+    act('c:downloads', 'trash', 'Clear downloads list', 'The files stay in your gallery', 'red') +
+    act('c:recents', 'trash', 'Clear recent searches', '', 'red') +
+    act('c:cache', 'broom', 'Clear cache', 'Frees space, you stay signed in', 'red') +
+  '</div>' +
+  sec('About') + '<div class="card">' +
+    act('welcome', 'hi', 'Show the welcome page again', '') +
+  '</div>' +
+  '<div class="ver">YVIBE' + (S.ver ? ' · version ' + S.ver : '') + '</div>';
+
+document.getElementById('app').onclick = function (e) {
+  var tg = e.target.closest('[data-tg]');
+  if (tg) {
+    var k = tg.getAttribute('data-tg');
+    S[k] = !S[k];
+    tg.classList.toggle('on', !!S[k]);
+    YV.setPut(k, !!S[k]);
+    return;
+  }
+  var a = e.target.closest('[data-act]');
+  if (!a) return;
+  var id = a.getAttribute('data-act');
+  if (id === 'downloads') location.href = 'https://yvibe.local/library#downloads';
+  else if (id === 'notif') YV.notifSettings();
+  else if (id === 'welcome') YV.resetWelcome();
+  else if (id.indexOf('u:') === 0) location.href = id.slice(2);
+  else if (id.indexOf('c:') === 0) {
+    var what = id.slice(2);
+    if (confirm('Are you sure?')) YV.clearData(what);
+  }
+};
+</script>
+</body>
+</html>
+"""
+
         const val LIB_URL = "https://yvibe.local/library"
+        const val SETTINGS_URL = "https://yvibe.local/settings"
         const val START_URL = "https://yvibe.local/welcome"   // served from WELCOME_HTML below, no extra file
 
         // Requests containing any of these are dropped (ad servers / ad tracking)
