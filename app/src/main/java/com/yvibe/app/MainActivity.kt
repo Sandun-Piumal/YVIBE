@@ -55,6 +55,7 @@ import java.io.ByteArrayInputStream
 class MainActivity : AppCompatActivity() {
 
     private lateinit var web: WebView
+    private lateinit var drawer: Drawer
     private lateinit var progress: ProgressBar
     private lateinit var header: View
     private lateinit var normalRow: View
@@ -156,6 +157,7 @@ class MainActivity : AppCompatActivity() {
             override fun handleOnBackPressed() {
                 when {
                     customView != null -> hideCustomView()
+                    ::drawer.isInitialized && drawer.isOpen -> drawer.close()
                     searchRow.visibility == View.VISIBLE -> closeSearch()
                     watchMode && pf("mini") && PlaybackService.playing && web.canGoBack() -> minimize()
                     web.canGoBack() -> web.goBack()
@@ -233,32 +235,22 @@ class MainActivity : AppCompatActivity() {
 
     // ---------- Header: menu, search, bell ----------
     private fun setupHeader() {
-        findViewById<View>(R.id.menuBtn).setOnClickListener { v ->
-            val m = PopupMenu(this, v)
-            m.menu.add(0, 0, 0, "Home")
-            m.menu.add(0, 1, 1, "Subscriptions")
-            m.menu.add(0, 6, 2, "Saved videos")
-            m.menu.add(0, 2, 2, "Watch history")
-            m.menu.add(0, 7, 2, "Downloads")
-            m.menu.add(0, 3, 3, "Playlists")
-            m.menu.add(0, 4, 4, "Liked videos")
-            m.menu.add(0, 5, 5, "Watch later")
-            m.setOnMenuItemClickListener { item ->
-                val url = when (item.itemId) {
-                    0 -> if (hasBrowsed) BASE else START_URL
-                    1 -> "$BASE/feed/subscriptions"
-                    2 -> LIB_URL + "#history"
-                    6 -> LIB_URL
-                    7 -> LIB_URL + "#downloads"
-                    3 -> "$BASE/feed/library"
-                    4 -> "$BASE/playlist?list=LL"
-                    else -> "$BASE/playlist?list=WL"
-                }
-                web.loadUrl(url)
-                true
+        drawer = Drawer(this, findViewById<FrameLayout>(R.id.root)) { id ->
+            val url = when (id) {
+                "home" -> if (hasBrowsed) BASE else START_URL
+                "subs" -> "$BASE/feed/subscriptions"
+                "history" -> LIB_URL + "#history"
+                "saved" -> LIB_URL
+                "downloads" -> LIB_URL + "#downloads"
+                "playlists" -> "$BASE/feed/library"
+                "liked" -> "$BASE/playlist?list=LL"
+                "later" -> "$BASE/playlist?list=WL"
+                else -> SETTINGS_URL
             }
-            m.show()
+            if (id != "home") closeMini(true)
+            web.loadUrl(url)
         }
+        findViewById<View>(R.id.menuBtn).setOnClickListener { drawer.open() }
 
         findViewById<View>(R.id.bellBtn).setOnClickListener {
             findViewById<View>(R.id.bellDot).visibility = View.GONE   // the red dot is cosmetic
@@ -598,6 +590,14 @@ class MainActivity : AppCompatActivity() {
                 } catch (e: Exception) {
                 }
             }
+        }
+
+        /** the signed-in Google account, reported by the page (empty = signed out) */
+        @JavascriptInterface
+        fun account(name: String, email: String, photo: String) {
+            val sp = getSharedPreferences("yvibe", MODE_PRIVATE)
+            sp.edit().putString("acct_name", name).putString("acct_email", email).putString("acct_photo", photo).apply()
+            runOnUiThread { if (::drawer.isInitialized) drawer.refreshAccount() }
         }
 
         @JavascriptInterface
@@ -2842,6 +2842,60 @@ document.getElementById('app').onclick = function (e) {
       sync();
     } catch (e) {}
   }, 700);
+})();
+
+// ---------- signed-in Google account (shown in the side drawer) ----------
+(function () {
+  if (window.__yvAcct) return;
+  window.__yvAcct = true;
+  function findKey(o, k, d) {
+    if (!o || typeof o !== 'object' || d > 14) return null;
+    if (o[k]) return o[k];
+    for (var key in o) {
+      var r = findKey(o[key], k, d + 1);
+      if (r) return r;
+    }
+    return null;
+  }
+  function txt(x) {
+    if (!x) return '';
+    if (typeof x === 'string') return x;
+    if (x.simpleText) return x.simpleText;
+    if (x.runs && x.runs.length) return x.runs.map(function (r) { return r.text; }).join('');
+    return '';
+  }
+  function sync() {
+    try {
+      if (!window.ytcfg || !ytcfg.get) return;
+      var li = ytcfg.get('LOGGED_IN');
+      if (li === false) { YV.account('', '', ''); return; }
+      if (!li) return;
+      var key = ytcfg.get('INNERTUBE_API_KEY');
+      var ctx = ytcfg.get('INNERTUBE_CONTEXT');
+      if (!key || !ctx) return;
+      fetch('/youtubei/v1/account/account_menu?key=' + key, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ context: ctx })
+      }).then(function (r) { return r.json(); }).then(function (j) {
+        var h = findKey(j, 'activeAccountHeaderRenderer', 0);
+        if (!h) return;
+        var ph = h.accountPhoto && h.accountPhoto.thumbnails;
+        var url = ph && ph.length ? ph[ph.length - 1].url : '';
+        YV.account(txt(h.accountName), txt(h.email), url || '');
+      }).catch(function () {});
+    } catch (e) {}
+  }
+  var last = 0;
+  function maybe() {
+    var now = Date.now();
+    if (now - last < 20 * 60 * 1000) return;
+    if (!window.ytcfg || !ytcfg.get || ytcfg.get('LOGGED_IN') === undefined) return;
+    last = now;
+    sync();
+  }
+  setInterval(maybe, 2500);
 })();
 
 // ---------- ads ----------
