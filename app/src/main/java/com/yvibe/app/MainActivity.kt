@@ -483,7 +483,7 @@ class MainActivity : AppCompatActivity() {
             t.icon.setColorFilter(if (on) purple else sub)
             t.label.setTextColor(if (on) purple else sub)
             t.label.setTypeface(null, if (on) Typeface.BOLD else Typeface.NORMAL)
-            t.bar.visibility = if (on) View.VISIBLE else View.INVISIBLE
+            t.bar.visibility = View.INVISIBLE   // no line under the selected tab
         }
     }
 
