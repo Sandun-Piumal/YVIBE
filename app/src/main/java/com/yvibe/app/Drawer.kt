@@ -214,7 +214,8 @@ class Drawer(
         dlp.topMargin = dp(10)
         fc.addView(dev, dlp)
         foot.addView(fc, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
-        panel.addView(foot, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        // fixed height: a match_parent wave inside a wrap_content parent would grow to fill the whole panel
+        panel.addView(foot, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(190) + bottomInset()))
     }
 
     private fun social(icon: Int, name: String, link: String): View {
