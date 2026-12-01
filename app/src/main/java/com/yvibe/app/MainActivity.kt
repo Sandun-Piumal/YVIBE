@@ -245,8 +245,8 @@ class MainActivity : AppCompatActivity() {
                 "saved" -> LIB_URL
                 "downloads" -> LIB_URL + "#downloads"
                 "playlists" -> LIB_URL + "#playlists"
-                "liked" -> LIB_URL + "#liked"
-                "later" -> LIB_URL + "#later"
+                "liked" -> ACCOUNT_URL + "#liked"
+                "later" -> ACCOUNT_URL + "#later"
                 else -> SETTINGS_URL
             }
             if (id != "home") closeMini(true)
@@ -481,11 +481,22 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** the same page as the library, with the tabs of the local account */
+    private val mineHtml: String by lazy {
+        val a = LIB_HTML.indexOf("<div class=\"tabs\">")
+        val b = LIB_HTML.indexOf("</div>", a) + 6
+        LIB_HTML.substring(0, a) +
+            "<div class=\"tabs\"><button class=\"tab\" id=\"t-liked\">Liked</button>" +
+            "<button class=\"tab\" id=\"t-later\">Watch later</button>" +
+            "<button class=\"tab\" id=\"t-subs\">Subscriptions</button></div>" +
+            LIB_HTML.substring(b).replace("var DEF = 'saved';", "var DEF = 'liked';")
+    }
+
     private fun tabForUrl(url: String): Int {
         val path = Uri.parse(url).path ?: "/"
         return when {
             url.contains("yvibe.local/library") -> 2
-            url.contains("yvibe.local/settings") -> 3
+            url.contains("yvibe.local/settings") || url.contains("yvibe.local/account") -> 3
             path.startsWith("/shorts") -> 1
             path.startsWith("/feed/library") || path.startsWith("/feed/history") ||
                 path.startsWith("/playlist") -> -1
@@ -541,8 +552,17 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun setGet(): String {
             val ver = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "" } catch (e: Exception) { "" }
+            val sp = getSharedPreferences("yvibe", MODE_PRIVATE)
             return JSONObject().put("bg", pf("bg")).put("mini", pf("mini")).put("hist", pf("hist"))
-                .put("theme", themeName()).put("ver", ver).toString()
+                .put("theme", themeName()).put("ver", ver)
+                .put("acctName", sp.getString("acct_name", "") ?: "")
+                .put("acctEmail", sp.getString("acct_email", "") ?: "")
+                .put("acctPhoto", sp.getString("acct_photo", "") ?: "")
+                .put("nLiked", Lib.get(applicationContext, "liked").length())
+                .put("nDisliked", Lib.get(applicationContext, "disliked").length())
+                .put("nLater", Lib.get(applicationContext, "later").length())
+                .put("nSubs", Lib.get(applicationContext, "subs").length())
+                .toString()
         }
 
         @JavascriptInterface
@@ -688,6 +708,16 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun isSub(path: String): Boolean = Lib.has(applicationContext, "subs", path)
+
+        /** subscriptions kept on the phone (path = /@handle or /channel/ID) */
+        @JavascriptInterface
+        fun setSub(path: String, name: String, on: Boolean) {
+            if (on) Lib.add(applicationContext, "subs", path, name, "")
+            else Lib.remove(applicationContext, "subs", path)
+        }
+
+        @JavascriptInterface
         fun isLater(id: String): Boolean = Lib.has(applicationContext, "later", id)
 
         @JavascriptInterface
@@ -815,7 +845,7 @@ class MainActivity : AppCompatActivity() {
 
     // ---------- playlists ----------
     private fun refreshLib() {
-        if ((web.url ?: "").contains("yvibe.local/library")) web.evaluateJavascript("if(window.render)render()", null)
+        if ((web.url ?: "").let { it.contains("yvibe.local/library") || it.contains("yvibe.local/account") }) web.evaluateJavascript("if(window.render)render()", null)
     }
 
     private fun askPlaylistName(done: (String) -> Unit) {
@@ -1165,6 +1195,11 @@ class MainActivity : AppCompatActivity() {
                         "text/html", "utf-8", ByteArrayInputStream(page(SETTINGS_HTML).toByteArray(Charsets.UTF_8))
                     )
                 }
+                if (u.startsWith(ACCOUNT_URL)) {
+                    return WebResourceResponse(
+                        "text/html", "utf-8", ByteArrayInputStream(page(mineHtml).toByteArray(Charsets.UTF_8))
+                    )
+                }
                 if (u.startsWith(LIB_URL)) {
                     return WebResourceResponse(
                         "text/html", "utf-8", ByteArrayInputStream(page(LIB_HTML).toByteArray(Charsets.UTF_8))
@@ -1443,23 +1478,25 @@ html.dk .clear{color:#B79BFF}
 <body>
 <div class="tabs">
   <button class="tab" id="t-saved">Saved</button>
-  <button class="tab" id="t-liked">Liked</button>
-  <button class="tab" id="t-later">Watch later</button>
   <button class="tab" id="t-playlists">Playlists</button>
   <button class="tab" id="t-history">History</button>
   <button class="tab" id="t-downloads">Downloads</button>
 </div>
 <div id="list"></div>
 <script>
-var kind = 'saved', plOpen = null;
+var DEF = 'saved';
+var KINDS = ['saved', 'liked', 'later', 'playlists', 'history', 'downloads', 'subs'];
+var kind = DEF, plOpen = null;
 function fromHash() {
-  var h = location.hash;
-  kind = h === '#history' ? 'history' : (h === '#downloads' ? 'downloads' : (h === '#later' ? 'later' : h === '#liked' ? 'liked' : (h === '#playlists' ? 'playlists' : 'saved')));
+  var h = location.hash.slice(1);
+  kind = KINDS.indexOf(h) >= 0 ? h : DEF;
   plOpen = null;
 }
 fromHash();
 try { if (kind === 'playlists' && history.state && history.state.pl) plOpen = history.state.pl; } catch (e) {}
 var flt = 'all';
+var ld = 'liked';
+function dataKey() { return kind === 'liked' ? ld : kind; }
 var LISTI = '<svg viewBox="0 0 24 24"><path d="M4 6h12 M4 12h12 M4 18h8 M18 14v6 M15 17h6"/></svg>';
 var ICONS = {video:'<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9l5 3-5 3z"/></svg>', image:'<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="M4 18l5-5 4 4 3-3 4 4"/></svg>', audio:'<svg viewBox="0 0 24 24"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg>'};
 var NAMES = {video:'Video', image:'Image', audio:'Audio'};
@@ -1519,14 +1556,9 @@ function renderPlaylists(box) {
   box.innerHTML = h;
 }
 function render() {
-  document.getElementById('t-saved').className = 'tab' + (kind === 'saved' ? ' on' : '');
-  document.getElementById('t-liked').className = 'tab' + (kind === 'liked' ? ' on' : '');
-  document.getElementById('t-later').className = 'tab' + (kind === 'later' ? ' on' : '');
-  document.getElementById('t-playlists').className = 'tab' + (kind === 'playlists' ? ' on' : '');
-  document.getElementById('t-history').className = 'tab' + (kind === 'history' ? ' on' : '');
-  document.getElementById('t-downloads').className = 'tab' + (kind === 'downloads' ? ' on' : '');
+  KINDS.forEach(function (k) { var e = document.getElementById('t-' + k); if (e) e.className = 'tab' + (kind === k ? ' on' : ''); });
   if (kind === 'playlists') { renderPlaylists(document.getElementById('list')); return; }
-  var items = load(kind);
+  var items = load(dataKey());
   if (kind === 'downloads' && flt !== 'all') items = items.filter(function (x) { return x.channel === flt; });
   var box = document.getElementById('list');
   var pills = '';
@@ -1536,25 +1568,44 @@ function render() {
     for (var q = 0; q < fl.length; q++) pills += '<button class="pill' + (flt === fl[q][0] ? ' on' : '') + '" data-f="' + fl[q][0] + '">' + fl[q][1] + '</button>';
     pills += '</div>';
   }
+  if (kind === 'liked') {
+    pills = '<div class="pills"><button class="pill' + (ld === 'liked' ? ' on' : '') + '" data-ld="liked">Liked</button>' +
+            '<button class="pill' + (ld === 'disliked' ? ' on' : '') + '" data-ld="disliked">Disliked</button></div>';
+  }
   if (!items.length) {
+    if (kind === 'liked') {
+      box.innerHTML = pills + (ld === 'liked'
+        ? '<div class="empty"><b>No liked videos</b>Videos you like are kept here, even when you are not signed in.</div>'
+        : '<div class="empty"><b>No disliked videos</b>Videos you dislike are kept here.</div>');
+      return;
+    }
     if (kind === 'downloads') { box.innerHTML = pills + '<div class="empty"><b>No downloads</b>Videos, thumbnails and audio you download will be listed here.</div>'; return; }
     box.innerHTML = kind === 'saved'
       ? '<div class="empty"><b>Nothing saved yet</b>Tap Save under a video and it will show up here.</div>'
-      : (kind === 'liked'
+      : (kind === 'subs'
+        ? '<div class="empty"><b>No subscriptions yet</b>Channels you subscribe to are listed here, even when you are not signed in.</div>'
+        : kind === 'liked'
         ? '<div class="empty"><b>No liked videos</b>Videos you like are kept here, even when you are not signed in.</div>'
       : kind === 'later'
         ? '<div class="empty"><b>Nothing in Watch later</b>Tap Later on a video to keep it for another time.</div>'
         : '<div class="empty"><b>No watch history</b>Videos you watch will be listed here.</div>');
     return;
   }
-  var h = pills + '<div class="bar"><span class="cnt">' + items.length + (kind === 'downloads' ? (items.length === 1 ? ' file' : ' files') : (items.length === 1 ? ' video' : ' videos')) +
-          '</span><button class="clear" id="clr">' + ((kind === 'saved' || kind === 'later' || kind === 'liked') ? 'Remove all' : (kind === 'downloads' ? 'Clear list' : 'Clear history')) + '</button></div>';
+  var h = pills + '<div class="bar"><span class="cnt">' + items.length + (kind === 'downloads' ? (items.length === 1 ? ' file' : ' files') : kind === 'subs' ? (items.length === 1 ? ' channel' : ' channels') : (items.length === 1 ? ' video' : ' videos')) +
+          '</span><button class="clear" id="clr">' + ((kind === 'saved' || kind === 'later' || kind === 'liked' || kind === 'subs') ? 'Remove all' : (kind === 'downloads' ? 'Clear list' : 'Clear history')) + '</button></div>';
   var lastDay = '';
   for (var i = 0; i < items.length; i++) {
     var it = items[i];
     if (kind === 'history') {
       var dl = dayLabel(it.ts);
       if (dl !== lastDay) { lastDay = dl; h += '<div class="day">' + esc(dl) + '</div>'; }
+    }
+    if (kind === 'subs') {
+      h += '<div class="card" data-ch="' + esc(it.id) + '">' +
+           '<div class="ic" style="font-weight:700;font-size:22px;color:#7C3AED">' + esc((it.title || '?').charAt(0).toUpperCase()) + '</div>' +
+           '<div class="inf"><div class="ti">' + esc(it.title) + '</div><div class="ch">' + esc(it.id) + '</div></div>' +
+           '<button class="rm" data-rm="' + esc(it.id) + '">' + TRASH + '</button></div>';
+      continue;
     }
     if (kind === 'downloads') {
       h += '<div class="card" data-uri="' + esc(it.id) + '" data-type="' + esc(it.channel) + '">' +
@@ -1570,17 +1621,15 @@ function render() {
   }
   box.innerHTML = h;
 }
-document.getElementById('t-saved').onclick = function () { kind = 'saved'; history.replaceState(null, '', '#saved'); render(); };
-document.getElementById('t-liked').onclick = function () { kind = 'liked'; history.replaceState(null, '', '#liked'); render(); };
-document.getElementById('t-later').onclick = function () { kind = 'later'; history.replaceState(null, '', '#later'); render(); };
-document.getElementById('t-playlists').onclick = function () { kind = 'playlists'; plOpen = null; history.replaceState(null, '', '#playlists'); render(); };
+KINDS.forEach(function (k) {
+  var e = document.getElementById('t-' + k);
+  if (e) e.onclick = function () { kind = k; plOpen = null; history.replaceState(null, '', '#' + k); render(); };
+});
 window.onhashchange = function () { fromHash(); render(); };
 // "back" inside a playlist returns to the list of playlists
 window.onpopstate = function (e) {
   if (kind === 'playlists') { plOpen = (e.state && e.state.pl) ? e.state.pl : null; render(); }
 };
-document.getElementById('t-history').onclick = function () { kind = 'history'; history.replaceState(null, '', '#history'); render(); };
-document.getElementById('t-downloads').onclick = function () { kind = 'downloads'; history.replaceState(null, '', '#downloads'); render(); };
 document.getElementById('list').onclick = function (e) {
   if (kind === 'playlists') {
     if (e.target.closest('#plnew')) { YV.plNew(); return; }
@@ -1600,14 +1649,16 @@ document.getElementById('list').onclick = function (e) {
     return;
   }
   var pl = e.target.closest('.pill');
+  if (pl && pl.getAttribute('data-ld')) { ld = pl.getAttribute('data-ld'); render(); return; }
   if (pl) { flt = pl.getAttribute('data-f'); render(); return; }
   var rm = e.target.closest('.rm');
-  if (rm) { YV.libRemove(kind, rm.getAttribute('data-rm')); render(); return; }
+  if (rm) { YV.libRemove(dataKey(), rm.getAttribute('data-rm')); render(); return; }
   if (e.target.closest('#clr')) {
-    if (confirm(kind === 'liked' ? 'Remove all liked videos?' : kind === 'later' ? 'Remove all Watch later videos?' : kind === 'saved' ? 'Remove all saved videos?' : (kind === 'downloads' ? 'Clear the downloads list? (files stay in your gallery)' : 'Clear your watch history?'))) { YV.libClear(kind); render(); }
+    if (confirm(kind === 'subs' ? 'Remove all subscriptions?' : kind === 'liked' ? (ld === 'liked' ? 'Remove all liked videos?' : 'Remove all disliked videos?') : kind === 'later' ? 'Remove all Watch later videos?' : kind === 'saved' ? 'Remove all saved videos?' : (kind === 'downloads' ? 'Clear the downloads list? (files stay in your gallery)' : 'Clear your watch history?'))) { YV.libClear(dataKey()); render(); }
     return;
   }
   var c = e.target.closest('.card');
+  if (c && c.getAttribute('data-ch')) { location.href = 'https://m.youtube.com' + c.getAttribute('data-ch'); return; }
   if (c && c.getAttribute('data-uri')) { YV.openFile(c.getAttribute('data-uri'), c.getAttribute('data-type')); return; }
   if (c) location.href = 'https://m.youtube.com/' + (c.getAttribute('data-short') ? 'shorts/' : 'watch?v=') + c.getAttribute('data-id');
 };
@@ -1665,6 +1716,28 @@ html.dk .seg div.on{background:linear-gradient(135deg,#5B21B6,#7C3AED);color:#ff
 .seg div{flex:1;text-align:center;padding:10px 0;border-radius:11px;font-size:14px;font-weight:600;color:#6B6890}
 .seg div.on{background:linear-gradient(135deg,#5B21B6,#7C3AED);color:#fff}
 .ver{text-align:center;color:#6B6890;font-size:12.5px;margin:22px 0 0}
+.acct{display:flex;background:#fff;border-radius:22px;box-shadow:0 4px 14px rgba(124,58,237,.10);overflow:hidden}
+.ah{flex:1;min-width:0;padding:20px 10px 16px;text-align:center}
+.ah:active{background:#F8F5FF}
+.ah+.ah{border-left:1px solid #F0EAFF}
+.av{width:60px;height:60px;border-radius:50%;margin:0 auto 10px;display:flex;align-items:center;justify-content:center;overflow:hidden;font-size:26px;font-weight:700;color:#fff}
+.av.loc{background:linear-gradient(135deg,#5B21B6,#8B5CF6)}
+.av.goo{background:#fff;border:1px solid #E4DBFB;color:#4285F4}
+.av.pic{background:#EDE5FF}
+.av img{width:100%;height:100%;object-fit:cover}
+.av svg{width:30px;height:30px;stroke:#fff;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.an{font-size:15px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 4px}
+.as{font-size:12px;color:#6B6890;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 4px}
+.ab{display:inline-block;margin-top:12px;padding:7px 16px;border-radius:15px;background:#EDE5FF;color:#5B21B6;font-size:12.5px;font-weight:700}
+.ab.fill{background:linear-gradient(135deg,#5B21B6,#7C3AED);color:#fff}
+html.dk .acct{background:#201B30;box-shadow:none}
+html.dk .ah:active{background:#2A2440}
+html.dk .ah+.ah{border-left-color:#2D2742}
+html.dk .av.goo{background:#2D2542;border-color:#463E63}
+html.dk .av.pic{background:#2D2542}
+html.dk .as{color:#A9A5C9}
+html.dk .ab{background:#2D2542;color:#CDB8FF}
+html.dk .ab.fill{background:linear-gradient(135deg,#5B21B6,#7C3AED);color:#fff}
 </style>
 </head>
 <body>
@@ -1680,6 +1753,7 @@ var I = {
   dl: '<svg viewBox="0 0 24 24"><path d="M12 4v12 M7 11l5 5 5-5 M5 20h14"/></svg>',
   user: '<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/></svg>',
   list: '<svg viewBox="0 0 24 24"><path d="M4 6h12 M4 12h12 M4 18h8 M18 14v6 M15 17h6"/></svg>',
+  phone: '<svg viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg>',
   like: '<svg viewBox="0 0 24 24"><path d="M7 11v9H4v-9z M7 11l4-8c1.5 0 2.5 1 2.5 2.5V9H19a2 2 0 0 1 2 2.3l-1.2 7A2 2 0 0 1 17.8 20H7"/></svg>',
   clock: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
   bell: '<svg viewBox="0 0 24 24"><path d="M6 17V11a6 6 0 0 1 12 0v6l2 2H4z M10 21h4"/></svg>',
@@ -1705,7 +1779,31 @@ function seg() {
   return h + '</div>';
 }
 
+function accounts() {
+  var signed = !!(S.acctEmail || S.acctName);
+  var nm = S.acctName || (S.acctEmail ? S.acctEmail.split('@')[0] : '');
+  var loc = '<div class="ah" data-act="m:liked"><div class="av loc">' + I.phone + '</div>' +
+    '<div class="an">This phone</div>' +
+    '<div class="as">' + (S.nLiked || 0) + ' liked \u00b7 ' + (S.nLater || 0) + ' later \u00b7 ' + (S.nSubs || 0) + ' subs</div>' +
+    '<div class="ab">Open</div></div>';
+  var av = signed
+    ? (S.acctPhoto ? '<div class="av pic"><img src="' + S.acctPhoto + '"></div>' : '<div class="av loc">' + nm.charAt(0).toUpperCase() + '</div>')
+    : '<div class="av goo">G</div>';
+  var goo = '<div class="ah" data-act="u:https://m.youtube.com/feed/library">' + av +
+    '<div class="an">' + (signed ? nm : 'Google account') + '</div>' +
+    '<div class="as">' + (signed ? (S.acctEmail || 'Signed in') : 'Not signed in') + '</div>' +
+    '<div class="ab' + (signed ? '' : ' fill') + '">' + (signed ? 'Open account' : 'Sign in') + '</div></div>';
+  return '<div class="acct">' + loc + goo + '</div>' +
+    '<div class="s" style="padding:10px 10px 0">This phone keeps your likes, Watch later and subscriptions on the device. The Google account opens YouTube, where signing in gives you your full library.</div>';
+}
+
 document.getElementById('app').innerHTML =
+  sec('Accounts') + accounts() +
+  sec('On this phone') + '<div class="card">' +
+    act('m:liked', 'like', 'Liked videos', (S.nLiked || 0) + ' liked \u00b7 ' + (S.nDisliked || 0) + ' disliked') +
+    act('m:later', 'clock', 'Watch later', (S.nLater || 0) + (S.nLater === 1 ? ' video' : ' videos')) +
+    act('m:subs', 'list', 'Subscriptions', (S.nSubs || 0) + (S.nSubs === 1 ? ' channel' : ' channels')) +
+  '</div>' +
   sec('Appearance') + '<div class="card" style="padding-top:14px">' + seg() +
     '<div class="s" style="padding:0 16px 14px">System follows your phone. The whole app changes, and the screen restarts once.</div>' +
   '</div>' +
@@ -1715,12 +1813,6 @@ document.getElementById('app').innerHTML =
   '</div>' +
   sec('Downloads') + '<div class="card">' +
     act('downloads', 'dl', 'Downloaded files', 'Videos: Movies/YVIBE · Audio: Music/YVIBE · Images: Pictures/YVIBE') +
-  '</div>' +
-  sec('YouTube account') + '<div class="card">' +
-    act('u:https://m.youtube.com/feed/library', 'user', 'Your account and library', 'Sign in, history, playlists') +
-    act('u:https://m.youtube.com/playlist?list=LL', 'like', 'Liked videos', '') +
-    act('u:https://m.youtube.com/playlist?list=WL', 'clock', 'Watch later', '') +
-    act('u:https://m.youtube.com/feed/subscriptions', 'list', 'Subscriptions', '') +
   '</div>' +
   sec('Notifications') + '<div class="card">' +
     act('notif', 'bell', 'Notification settings', 'Allow or block the player notification') +
@@ -1759,6 +1851,7 @@ document.getElementById('app').onclick = function (e) {
   if (id === 'downloads') location.href = 'https://yvibe.local/library#downloads';
   else if (id === 'notif') YV.notifSettings();
   else if (id === 'welcome') YV.resetWelcome();
+  else if (id.indexOf('m:') === 0) location.href = 'https://yvibe.local/account#' + id.slice(2);
   else if (id.indexOf('u:') === 0) location.href = id.slice(2);
   else if (id.indexOf('c:') === 0) {
     var what = id.slice(2);
@@ -1771,6 +1864,7 @@ document.getElementById('app').onclick = function (e) {
 """
 
         const val LIB_URL = "https://yvibe.local/library"
+        const val ACCOUNT_URL = "https://yvibe.local/account"   // this phone: liked, watch later, subscriptions
         const val SETTINGS_URL = "https://yvibe.local/settings"
         const val START_URL = "https://yvibe.local/welcome"   // served from WELCOME_HTML below, no extra file
 
@@ -1857,6 +1951,11 @@ document.getElementById('app').onclick = function (e) {
             .yv-d svg { transform: scaleY(-1); }
             .yv-act.on { background: linear-gradient(135deg, #5B21B6, #7C3AED); color: #FFFFFF; }
             .yv-act.on svg { stroke: #FFFFFF; }
+            .yv-subbtn { flex: 0 0 auto; height: 36px; padding: 0 18px; border-radius: 18px; border: 0; background: #1E1B3A; color: #FFFFFF;
+                         font: 600 14px Roboto, sans-serif; margin-left: 8px; }
+            .yv-subbtn.on { background: #EDE5FF; color: #5B21B6; }
+            html.yv-dk .yv-subbtn { background: #F1ECFF; color: #1E1B3A; }
+            html.yv-dk .yv-subbtn.on { background: rgba(255,255,255,0.12); color: #F1ECFF; }
             .yv-owact { display: flex; gap: 8px; align-items: center; margin-left: auto; flex: 0 0 auto; }
             .yv-oa { display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 13px; border-radius: 18px; border: 1px solid #E4DBFB;
                      background: rgba(255,255,255,0.92); color: #1E1B3A; font: 600 13px Roboto, sans-serif; white-space: nowrap; }
@@ -2373,9 +2472,9 @@ document.getElementById('app').onclick = function (e) {
     var bs = document.querySelectorAll('button, ytm-subscribe-button-renderer');
     for (var i = 0; i < bs.length; i++) {
       var b = bs[i];
-      if (b.closest('.yv-acts, .yv-owact, .yv-hide, ytm-comment-thread-renderer, [role="dialog"]')) continue;
+      if (b.closest('.yv-acts, .yv-owact, .yv-subbtn, ytm-comment-thread-renderer, [role="dialog"]')) continue;
       var t = ((b.getAttribute('aria-label') || '') + ' ' + (b.textContent || '')).trim();
-      if (/^(subscribe|subscribed)\b/i.test(t) && b.getBoundingClientRect().width > 20) return b;
+      if (/^(subscribe|subscribed)\b/i.test(t) && (b.getBoundingClientRect().width > 20 || b.closest('[data-yvh]'))) return b;
     }
     return null;
   }
@@ -2403,12 +2502,70 @@ document.getElementById('app').onclick = function (e) {
     return b;
   }
 
+  function signedIn() {
+    try { return !!(window.ytcfg && ytcfg.get && ytcfg.get('LOGGED_IN')); } catch (e) { return false; }
+  }
+
+  function chanPath(row) {
+    var a = row.querySelector('a[href^="/@"], a[href^="/channel/"]') ||
+            document.querySelector('.slim-video-metadata-header a[href^="/@"], ytm-slim-video-metadata-section-renderer a[href^="/@"], ytm-slim-owner-renderer a[href^="/@"], ytm-slim-owner-renderer a[href^="/channel/"]');
+    return a ? (a.getAttribute('href') || '').split('?')[0] : '';
+  }
+
+  function syncSub() {
+    var m = document.querySelector('.yv-subbtn');
+    if (!m) return;
+    var on = false;
+    try { on = YV.isSub(m.getAttribute('data-p')); } catch (e) {}
+    m.textContent = on ? 'Subscribed' : 'Subscribe';
+    m.classList.toggle('on', on);
+  }
+
+  // Subscribe: the site's own button when signed in (mirrored on the phone); our own one when not
+  function subscribeLocal(row) {
+    var sb = subBtn();
+    if (!sb) return;
+    var path = chanPath(row);
+    var holder = sb;
+    while (holder.parentElement && holder.parentElement !== row && holder.parentElement.children.length === 1 &&
+           !holder.parentElement.querySelector('img, a[href]')) holder = holder.parentElement;
+    var mine = document.querySelector('.yv-subbtn');
+    if (!signedIn() && path) {
+      holder.classList.add('yv-hide');
+      holder.setAttribute('data-yvh', '1');
+      if (!mine || mine.getAttribute('data-p') !== path || mine.parentNode !== holder.parentNode) {
+        if (mine) mine.remove();
+        mine = document.createElement('button');
+        mine.className = 'yv-subbtn';
+        mine.setAttribute('data-p', path);
+        mine.addEventListener('click', function (e) {
+          e.stopPropagation();
+          e.preventDefault();
+          var on = !YV.isSub(path);
+          YV.setSub(path, info()[1], on);
+          syncSub();
+          YV.toast(on ? 'Subscribed' : 'Unsubscribed');
+        }, true);
+        holder.parentNode.insertBefore(mine, holder.nextSibling);
+      }
+      syncSub();
+    } else {
+      if (mine) mine.remove();
+      if (holder.getAttribute('data-yvh')) { holder.classList.remove('yv-hide'); holder.removeAttribute('data-yvh'); }
+      if (path) {
+        var on2 = /^subscribed/i.test(((sb.getAttribute('aria-label') || '') + ' ' + (sb.textContent || '')).trim());
+        try { if (YV.isSub(path) !== on2) YV.setSub(path, info()[1], on2); } catch (e) {}
+      }
+    }
+  }
+
   function ownerBtns() {
     var vid = vidId();
     var g = document.querySelector('.yv-owact');
     var o = ownerRow();
     if (!o) return;
     var row = o.row, sub = o.sub;
+    try { subscribeLocal(row); } catch (e) {}
     // hide icon-only buttons (the "•••") that are not part of the subscribe block
     var more = null;
     var cands = row.querySelectorAll('button, ytm-menu-renderer');
