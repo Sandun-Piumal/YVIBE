@@ -59,6 +59,7 @@ class MainActivity : AppCompatActivity() {
     private var restoreReplace = false
     private var onboarding: Onboarding? = null
     private var onboardShowing = false
+    @Volatile private var noMediaUntil = 0L   // after leaving a video / Short the old page may still report its state
     private var googleGraceUntil = 0L      // while signing in, the dialog is not shown again
     private val pickPhoto = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) onboarding?.setPhoto(loadSquare(uri))
@@ -513,6 +514,11 @@ class MainActivity : AppCompatActivity() {
 
     /** stop whatever the page is playing (a Short, a video) before we leave it */
     private fun stopPagePlayback() {
+        if (miniWeb == null) {
+            // close the player and its notification too, not only pause it
+            noMediaUntil = System.currentTimeMillis() + 4000
+            PlaybackService.stop(applicationContext)
+        }
         web.evaluateJavascript("(function(){try{document.querySelectorAll('video,audio').forEach(function(v){try{v.pause();v.muted=true;}catch(e){}});}catch(e){}})()", null)
     }
 
@@ -591,6 +597,7 @@ class MainActivity : AppCompatActivity() {
         fun media(title: String, artist: String, art: String, playing: Boolean, pos: Double, dur: Double) {
             if (!isMini && miniWeb != null) return
             if (!pf("bg")) return
+            if (System.currentTimeMillis() < noMediaUntil) return   // we just closed the player
             PlaybackService.push(
                 applicationContext,
                 PlaybackService.State(title, artist, art, playing, pos.toLong(), dur.toLong())
