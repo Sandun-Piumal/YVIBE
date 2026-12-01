@@ -56,6 +56,8 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var web: WebView
     private lateinit var drawer: Drawer
+    private val queue = ArrayList<String>()   // a playlist being played from the library
+    private var queueName = ""
     private lateinit var progress: ProgressBar
     private lateinit var header: View
     private lateinit var normalRow: View
@@ -684,6 +686,40 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun plNew() {
             runOnUiThread { askPlaylistName { n -> Lib.plCreate(applicationContext, n); refreshLib() } }
+        }
+
+        /** play a library playlist from `start` (a video id); the videos then follow one another */
+        @JavascriptInterface
+        fun plPlay(pid: String, start: String) {
+            val all = Lib.get(applicationContext, "playlists")
+            for (i in 0 until all.length()) {
+                val p = all.getJSONObject(i)
+                if (p.optString("id") != pid) continue
+                val items = p.optJSONArray("items") ?: return
+                val ids = ArrayList<String>()
+                for (k in 0 until items.length()) ids.add(items.getJSONObject(k).optString("id"))
+                if (ids.isEmpty()) return
+                val from = if (start.isEmpty() || !ids.contains(start)) ids[0] else start
+                runOnUiThread {
+                    queue.clear(); queue.addAll(ids); queueName = p.optString("name")
+                    Toast.makeText(this@MainActivity, "Playing " + queueName, Toast.LENGTH_SHORT).show()
+                    web.loadUrl("https://m.youtube.com/watch?v=" + from)
+                }
+                return
+            }
+        }
+
+        /** the page says a video finished: the next video of the playlist, or "" */
+        @JavascriptInterface
+        fun queueEnded(vid: String): String {
+            val at = queue.indexOf(vid)
+            if (at < 0) return ""
+            if (at + 1 >= queue.size) {
+                queue.clear()
+                runOnUiThread { Toast.makeText(this@MainActivity, "End of playlist", Toast.LENGTH_SHORT).show() }
+                return ""
+            }
+            return "https://m.youtube.com/watch?v=" + queue[at + 1]
         }
 
         @JavascriptInterface
@@ -1441,7 +1477,7 @@ function renderPlaylists(box) {
     for (var a = 0; a < all.length; a++) if (all[a].id === plOpen) p = all[a];
     if (!p) { plOpen = null; renderPlaylists(box); return; }
     var its = p.items || [];
-    h += '<div class="bar"><button class="clear" id="plback">\u2039 Playlists</button><button class="clear" id="pldel">Delete playlist</button></div>';
+    h += '<div class="bar"><button class="clear" id="plback">\u2039 Playlists</button><button class="clear" id="plplay">\u25b6 Play all</button><button class="clear" id="pldel">Delete</button></div>';
     h += '<div class="day">' + esc(p.name) + ' \u00b7 ' + its.length + (its.length === 1 ? ' video' : ' videos') + '</div>';
     if (!its.length) h += '<div class="empty"><b>Empty playlist</b>Tap Playlist under a video to add it here.</div>';
     for (var i = 0; i < its.length; i++) {
@@ -1525,6 +1561,7 @@ document.getElementById('list').onclick = function (e) {
   if (kind === 'playlists') {
     if (e.target.closest('#plnew')) { YV.plNew(); return; }
     if (e.target.closest('#plback')) { plOpen = null; render(); return; }
+    if (e.target.closest('#plplay')) { YV.plPlay(plOpen, ''); return; }
     if (e.target.closest('#pldel')) {
       if (confirm('Delete this playlist?')) { YV.plDelete(plOpen); plOpen = null; render(); }
       return;
@@ -1535,7 +1572,7 @@ document.getElementById('list').onclick = function (e) {
     if (pd) { if (confirm('Delete this playlist?')) { YV.plDelete(pd.getAttribute('data-pldel')); render(); } return; }
     var pc = e.target.closest('.card');
     if (pc && pc.getAttribute('data-pl')) { plOpen = pc.getAttribute('data-pl'); render(); return; }
-    if (pc && pc.getAttribute('data-id')) location.href = 'https://m.youtube.com/watch?v=' + pc.getAttribute('data-id');
+    if (pc && pc.getAttribute('data-id')) YV.plPlay(plOpen, pc.getAttribute('data-id'));
     return;
   }
   var pl = e.target.closest('.pill');
@@ -2286,6 +2323,20 @@ document.getElementById('app').onclick = function (e) {
     }
   }
 
+  // a playlist from the library: when a video ends, go to the next one
+  if (!window.__yvEnd) {
+    window.__yvEnd = true;
+    document.addEventListener('ended', function (e) {
+      try {
+        if (!e.target || e.target.tagName !== 'VIDEO') return;
+        var v = vidId();
+        if (!v) return;
+        var u = YV.queueEnded(v);
+        if (u) location.href = u;
+      } catch (x) {}
+    }, true);
+  }
+
   // ---- owner row: hide "•••", put "Playlist" and "Later" on that line ----
   function subBtn() {
     var bs = document.querySelectorAll('button, ytm-subscribe-button-renderer');
@@ -2709,21 +2760,39 @@ document.getElementById('app').onclick = function (e) {
 
 // ---------- the first (drawer / compass) chip must never be seen ----------
 (function () {
-  setInterval(function () {
-    try {
-      var f = window.__yvFirst;
-      if (!f || !f.isConnected) return;
-      var up = f;
-      for (var u = 0; u < 3 && up && up !== document.body; u++) {
-        var sb = up.previousElementSibling;
-        while (sb) {
-          if (!sb.classList.contains('yv-gone') && sb.textContent.trim() === '' && sb.getBoundingClientRect().height < 80) sb.classList.add('yv-gone');
-          sb = sb.previousElementSibling;
-        }
-        up = up.parentElement;
+  function sweep() {
+    var f = window.__yvFirst;
+    if (!f || !f.isConnected) return;
+    var fr = f.getBoundingClientRect();
+    if (fr.height < 10) return;
+    // 1) icon-only siblings before "All" (the way it worked before)
+    var up = f;
+    for (var u = 0; u < 3 && up && up !== document.body; u++) {
+      var sb = up.previousElementSibling;
+      while (sb) {
+        if (!sb.classList.contains('yv-gone') && sb.textContent.trim() === '' && sb.getBoundingClientRect().height < 80) sb.classList.add('yv-gone');
+        sb = sb.previousElementSibling;
       }
-    } catch (e) {}
-  }, 300);
+      up = up.parentElement;
+    }
+    // 2) by position: anything with no text that sits on the same line, left of "All"
+    var box = f.parentElement && f.parentElement.parentElement ? f.parentElement.parentElement : f.parentElement;
+    if (!box) return;
+    var all = box.querySelectorAll('*');
+    for (var i = 0; i < all.length; i++) {
+      var el = all[i];
+      if (el === f || f.contains(el) || el.contains(f) || el.classList.contains('yv-gone')) continue;
+      var r = el.getBoundingClientRect();
+      if (r.width < 8 || r.height < 8 || r.width > 90) continue;
+      if (r.right > fr.left + 4 || Math.abs(r.top - fr.top) > 30) continue;
+      if ((el.textContent || '').trim() !== '') continue;
+      var t = el;
+      while (t.parentElement && t.parentElement !== box && (t.parentElement.textContent || '').trim() === '' &&
+             t.parentElement.getBoundingClientRect().width < 100 && !t.parentElement.contains(f)) t = t.parentElement;
+      t.classList.add('yv-gone');
+    }
+  }
+  setInterval(function () { try { sweep(); } catch (e) {} }, 400);
 })();
 
 // ---------- community posts: our own button row (like / dislike / comments / download) ----------
