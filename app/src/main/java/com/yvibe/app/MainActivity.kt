@@ -57,8 +57,37 @@ class MainActivity : AppCompatActivity() {
     private lateinit var web: WebView
     private lateinit var drawer: Drawer
     private var restoreReplace = false
+    private var onboarding: Onboarding? = null
+    private var onboardShowing = false
+    private var googleGraceUntil = 0L      // while signing in, the dialog is not shown again
+    private val pickPhoto = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) onboarding?.setPhoto(loadSquare(uri))
+    }
+
+    private fun onboarded(): Boolean {
+        val sp = getSharedPreferences("yvibe", MODE_PRIVATE)
+        if (sp.getBoolean("onboarded", false)) return true
+        // already signed in with Google (an account was seen), or a profile exists: nothing more to ask
+        if ((sp.getString("acct_email", "") ?: "").isNotBlank() || (sp.getString("acct_name", "") ?: "").isNotBlank() || Profile.has(applicationContext)) {
+            sp.edit().putBoolean("onboarded", true).apply()
+            return true
+        }
+        return false
+    }
+
+    /** a page of YouTube finished loading: if neither a profile nor a Google sign-in exists, ask again */
+    private fun checkOnboard() {
+        if (onboarded() || onboardShowing || System.currentTimeMillis() < googleGraceUntil) return
+        web.evaluateJavascript("(function(){try{return !!(window.ytcfg&&ytcfg.get&&ytcfg.get('LOGGED_IN'));}catch(e){return false;}})()") { r ->
+            if (r == "true") {
+                getSharedPreferences("yvibe", MODE_PRIVATE).edit().putBoolean("onboarded", true).apply()
+            } else if (!onboarded() && !onboardShowing && System.currentTimeMillis() >= googleGraceUntil) {
+                showOnboarding(false)
+            }
+        }
+    }
     private val pickBackup = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) doRestore(uri)
+        if (uri != null) doRestore(uri) else if (!onboarded()) showOnboarding(false)
     }
     private val queue = ArrayList<String>()   // a playlist being played from the library
     private var queueName = ""
@@ -173,6 +202,9 @@ class MainActivity : AppCompatActivity() {
         })
 
         if (savedInstanceState == null) web.loadUrl(if (hasBrowsed) BASE else START_URL) else web.restoreState(savedInstanceState)
+        if (savedInstanceState == null && !onboarded()) {
+            web.post { showOnboarding(false) }
+        }
     }
 
     private fun applyHeaderPadding() {
@@ -567,6 +599,8 @@ class MainActivity : AppCompatActivity() {
                 .put("acctName", sp.getString("acct_name", "") ?: "")
                 .put("acctEmail", sp.getString("acct_email", "") ?: "")
                 .put("acctPhoto", sp.getString("acct_photo", "") ?: "")
+                .put("profName", Profile.full(applicationContext))
+                .put("profPic", Profile.dataUri(applicationContext))
                 .put("nLiked", Lib.get(applicationContext, "liked").length())
                 .put("nDisliked", Lib.get(applicationContext, "disliked").length())
                 .put("nLater", Lib.get(applicationContext, "later").length())
@@ -628,6 +662,7 @@ class MainActivity : AppCompatActivity() {
         fun account(name: String, email: String, photo: String) {
             val sp = getSharedPreferences("yvibe", MODE_PRIVATE)
             sp.edit().putString("acct_name", name).putString("acct_email", email).putString("acct_photo", photo).apply()
+            if (name.isNotBlank() || email.isNotBlank()) sp.edit().putBoolean("onboarded", true).apply()
             runOnUiThread { if (::drawer.isInitialized) drawer.refreshAccount() }
         }
 
@@ -692,6 +727,9 @@ class MainActivity : AppCompatActivity() {
                 true
             }
         }
+
+        @JavascriptInterface
+        fun editProfile() { runOnUiThread { showOnboarding(true) } }
 
         @JavascriptInterface
         fun backup() { runOnUiThread { doBackup() } }
@@ -858,6 +896,48 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // ---------- first-run / profile dialog ----------
+    private fun loadSquare(uri: Uri): Bitmap? {
+        return try {
+            val o = android.graphics.BitmapFactory.Options()
+            o.inJustDecodeBounds = true
+            contentResolver.openInputStream(uri)!!.use { android.graphics.BitmapFactory.decodeStream(it, null, o) }
+            var sample = 1
+            while (o.outWidth / sample > 1200 || o.outHeight / sample > 1200) sample *= 2
+            val o2 = android.graphics.BitmapFactory.Options()
+            o2.inSampleSize = sample
+            val b = contentResolver.openInputStream(uri)!!.use { android.graphics.BitmapFactory.decodeStream(it, null, o2) }
+            if (b == null) null else Profile.square(b)
+        } catch (e: Exception) {
+            Toast.makeText(this, "Could not open that picture", Toast.LENGTH_SHORT).show()
+            null
+        }
+    }
+
+    private fun showOnboarding(editing: Boolean) {
+        if (!editing && onboardShowing) return
+        val sp = getSharedPreferences("yvibe", MODE_PRIVATE)
+        if (!editing) onboardShowing = true
+        onboarding = Onboarding(this, editing, object : Onboarding.Callbacks {
+            override fun pickPhoto() { this@MainActivity.pickPhoto.launch(arrayOf("image/*")) }
+            override fun create(first: String, last: String, photo: Bitmap?) {
+                Profile.save(applicationContext, first, last, photo)
+                sp.edit().putBoolean("onboarded", true).apply()
+                if (::drawer.isInitialized) drawer.refreshAccount()
+                Toast.makeText(this@MainActivity, "Hi " + first + "!", Toast.LENGTH_SHORT).show()
+                if ((web.url ?: "").contains("yvibe.local/settings")) web.reload()
+            }
+            override fun google() {
+                // counted as done once the page shows a signed-in account
+                googleGraceUntil = System.currentTimeMillis() + 180000
+                web.loadUrl("https://m.youtube.com/feed/library")
+            }
+            override fun restore() { showRestoreSheet() }
+        })
+        onboarding?.onGone = { if (!editing) onboardShowing = false }
+        onboarding?.show()
+    }
+
     // ---------- backup and restore ----------
     private fun restartApp() {
         val i = packageManager.getLaunchIntentForPackage(packageName)
@@ -876,6 +956,8 @@ class MainActivity : AppCompatActivity() {
             val o = JSONObject()
             o.put("app", "yvibe").put("v", 1).put("ts", System.currentTimeMillis())
             o.put("lib", Lib.export(applicationContext))
+            o.put("profile", JSONObject().put("first", Profile.first(applicationContext)).put("last", Profile.last(applicationContext))
+                .put("photo", Profile.photoB64(applicationContext)))
             o.put("prefs", JSONObject()
                 .put("s_bg", pf("bg")).put("s_mini", pf("mini")).put("s_hist", pf("hist"))
                 .put("theme", sp.getString("theme", "system") ?: "system"))
@@ -927,6 +1009,12 @@ class MainActivity : AppCompatActivity() {
                 if (p.has("theme")) e.putString("theme", p.optString("theme", "system"))
                 e.commit()
             }
+            val pr = o.optJSONObject("profile")
+            if (pr != null && pr.optString("first").isNotBlank() && (restoreReplace || !Profile.has(applicationContext))) {
+                Profile.save(applicationContext, pr.optString("first"), pr.optString("last"), null)
+                Profile.setPhotoB64(applicationContext, pr.optString("photo"))
+            }
+            getSharedPreferences("yvibe", MODE_PRIVATE).edit().putBoolean("onboarded", true).commit()
             Toast.makeText(this, "Restored. Restarting…", Toast.LENGTH_SHORT).show()
             restartApp()
         } catch (e: Exception) {
@@ -1272,6 +1360,7 @@ class MainActivity : AppCompatActivity() {
                     skelH.postDelayed(skelHide, 3500)
                 }
                 if (url.startsWith("http") && !url.contains("yvibe.local")) injectUi(view)   // not on our own welcome page
+                if (view === web && (url.contains("youtube.com") || url == START_URL)) view.postDelayed({ checkOnboard() }, 3500)
             }
 
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
@@ -1874,8 +1963,10 @@ function seg() {
 function accounts() {
   var signed = !!(S.acctEmail || S.acctName);
   var nm = S.acctName || (S.acctEmail ? S.acctEmail.split('@')[0] : '');
-  var loc = '<div class="ah" data-act="m:liked"><div class="av loc">' + I.phone + '</div>' +
-    '<div class="an">This phone</div>' +
+  var pa = S.profPic ? '<div class="av pic"><img src="' + S.profPic + '"></div>'
+    : (S.profName ? '<div class="av loc">' + S.profName.charAt(0).toUpperCase() + '</div>' : '<div class="av loc">' + I.phone + '</div>');
+  var loc = '<div class="ah" data-act="m:liked">' + pa +
+    '<div class="an">' + (S.profName || 'This phone') + '</div>' +
     '<div class="as">' + (S.nLiked || 0) + ' liked \u00b7 ' + (S.nLater || 0) + ' later \u00b7 ' + (S.nSubs || 0) + ' subs</div>' +
     '<div class="ab">Open</div></div>';
   var av = signed
@@ -1892,6 +1983,7 @@ function accounts() {
 document.getElementById('app').innerHTML =
   sec('Accounts') + accounts() +
   sec('On this phone') + '<div class="card">' +
+    act('profile', 'user', 'Local profile', S.profName ? S.profName : 'Create your profile: name and picture') +
     act('m:liked', 'like', 'Liked videos', (S.nLiked || 0) + ' liked \u00b7 ' + (S.nDisliked || 0) + ' disliked') +
     act('m:later', 'clock', 'Watch later', (S.nLater || 0) + (S.nLater === 1 ? ' video' : ' videos')) +
     act('m:subs', 'list', 'Subscriptions', (S.nSubs || 0) + (S.nSubs === 1 ? ' channel' : ' channels')) +
@@ -1946,6 +2038,7 @@ document.getElementById('app').onclick = function (e) {
   var id = a.getAttribute('data-act');
   if (id === 'downloads') location.href = 'https://yvibe.local/library#downloads';
   else if (id === 'notif') YV.notifSettings();
+  else if (id === 'profile') YV.editProfile();
   else if (id === 'backup') YV.backup();
   else if (id === 'restore') YV.restore();
   else if (id === 'welcome') YV.resetWelcome();
