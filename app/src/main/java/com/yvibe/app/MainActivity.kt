@@ -291,6 +291,7 @@ class MainActivity : AppCompatActivity() {
                 else -> SETTINGS_URL
             }
             if (id != "home") closeMini(true)
+            stopPagePlayback()
             web.loadUrl(url)
         }
         findViewById<View>(R.id.menuBtn).setOnClickListener { drawer.open() }
@@ -500,6 +501,7 @@ class MainActivity : AppCompatActivity() {
         tabs.forEachIndexed { i, t ->
             t.box.setOnClickListener {
                 if (i != 0) closeMini(true)
+                stopPagePlayback()
                 selectTab(i)
                 // Home shows the welcome page until you have actually used the app,
                 // after that it is the normal home feed.
@@ -507,6 +509,11 @@ class MainActivity : AppCompatActivity() {
             }
         }
         selectTab(0)
+    }
+
+    /** stop whatever the page is playing (a Short, a video) before we leave it */
+    private fun stopPagePlayback() {
+        web.evaluateJavascript("(function(){try{document.querySelectorAll('video,audio').forEach(function(v){try{v.pause();v.muted=true;}catch(e){}});}catch(e){}})()", null)
     }
 
     private fun selectTab(index: Int) {
