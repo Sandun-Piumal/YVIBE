@@ -98,4 +98,46 @@ object Lib {
     }
 
     fun plDelete(c: Context, pid: String) = remove(c, "playlists", pid)
+
+    // ---- backup / restore ----
+    private val BACKUP_KINDS = listOf("saved", "liked", "disliked", "later", "playlists", "subs", "history")
+
+    fun export(c: Context): JSONObject {
+        val o = JSONObject()
+        for (k in BACKUP_KINDS) o.put(k, get(c, k))
+        return o
+    }
+
+    /** replace = overwrite what is here; otherwise the backup is added to it (nothing is lost) */
+    fun import(c: Context, o: JSONObject, replace: Boolean) {
+        for (k in BACKUP_KINDS) {
+            val inc = o.optJSONArray(k) ?: continue
+            if (replace) { put(c, k, inc); continue }
+            val cur = get(c, k)
+            if (k == "playlists") {
+                for (i in 0 until inc.length()) {
+                    val ip = inc.getJSONObject(i)
+                    var hit: JSONObject? = null
+                    for (j in 0 until cur.length()) if (cur.getJSONObject(j).optString("id") == ip.optString("id")) hit = cur.getJSONObject(j)
+                    if (hit == null) { cur.put(ip); continue }
+                    val items = hit.optJSONArray("items") ?: JSONArray()
+                    val seen = HashSet<String>()
+                    for (m in 0 until items.length()) seen.add(items.getJSONObject(m).optString("id"))
+                    val add = ip.optJSONArray("items") ?: JSONArray()
+                    for (m in 0 until add.length()) if (seen.add(add.getJSONObject(m).optString("id"))) items.put(add.getJSONObject(m))
+                    hit.put("items", items)
+                }
+                put(c, k, cur)
+                continue
+            }
+            val all = ArrayList<JSONObject>()
+            val seen = HashSet<String>()
+            for (i in 0 until cur.length()) { val x = cur.getJSONObject(i); if (seen.add(x.optString("id"))) all.add(x) }
+            for (i in 0 until inc.length()) { val x = inc.getJSONObject(i); if (seen.add(x.optString("id"))) all.add(x) }
+            all.sortByDescending { it.optLong("ts") }
+            val out = JSONArray()
+            for (x in all) if (out.length() < 500) out.put(x)
+            put(c, k, out)
+        }
+    }
 }
