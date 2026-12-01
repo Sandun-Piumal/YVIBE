@@ -56,6 +56,10 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var web: WebView
     private lateinit var drawer: Drawer
+    private var restoreReplace = false
+    private val pickBackup = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) doRestore(uri)
+    }
     private val queue = ArrayList<String>()   // a playlist being played from the library
     private var queueName = ""
     private lateinit var progress: ProgressBar
@@ -690,6 +694,12 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun backup() { runOnUiThread { doBackup() } }
+
+        @JavascriptInterface
+        fun restore() { runOnUiThread { showRestoreSheet() } }
+
+        @JavascriptInterface
         fun isLiked(id: String): Boolean = Lib.has(applicationContext, "liked", id)
 
         @JavascriptInterface
@@ -845,6 +855,82 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun shorts(on: Boolean) {
             runOnUiThread { setShortsMode(on) }
+        }
+    }
+
+    // ---------- backup and restore ----------
+    private fun restartApp() {
+        val i = packageManager.getLaunchIntentForPackage(packageName)
+        i?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        web.postDelayed({
+            try { PlaybackService.instance?.stopSelf() } catch (e: Exception) {}
+            if (i != null) startActivity(i)
+            finishAffinity()
+            Runtime.getRuntime().exit(0)
+        }, 500)
+    }
+
+    private fun doBackup() {
+        try {
+            val sp = getSharedPreferences("yvibe", MODE_PRIVATE)
+            val o = JSONObject()
+            o.put("app", "yvibe").put("v", 1).put("ts", System.currentTimeMillis())
+            o.put("lib", Lib.export(applicationContext))
+            o.put("prefs", JSONObject()
+                .put("s_bg", pf("bg")).put("s_mini", pf("mini")).put("s_hist", pf("hist"))
+                .put("theme", sp.getString("theme", "system") ?: "system"))
+            val name = "yvibe_backup_" + java.text.SimpleDateFormat("yyyyMMdd_HHmm", java.util.Locale.US).format(java.util.Date()) + ".json"
+            val bytes = o.toString(1).toByteArray(Charsets.UTF_8)
+            if (Build.VERSION.SDK_INT >= 29) {
+                val v = android.content.ContentValues()
+                v.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name)
+                v.put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "application/json")
+                v.put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, "Download")
+                val uri = contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, v)!!
+                contentResolver.openOutputStream(uri)!!.use { it.write(bytes) }
+            } else {
+                val d = java.io.File(getExternalFilesDir(null), "YVIBE"); d.mkdirs()
+                java.io.File(d, name).writeBytes(bytes)
+            }
+            Toast.makeText(this, "Backup saved to Downloads: " + name, Toast.LENGTH_LONG).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "Backup failed: " + e.message, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun showRestoreSheet() {
+        val sheet = Sheet(this, "Restore from a backup", navInset)
+        sheet.setRows(listOf(
+            Sheet.Row(R.drawable.ic_dr_add, "Add to what is on this phone", "Nothing is removed; the backup is merged in") {
+                sheet.dismiss(); restoreReplace = false; pickBackup.launch(arrayOf("application/json", "text/plain", "*/*"))
+            },
+            Sheet.Row(R.drawable.ic_dr_history, "Replace everything", "This phone's lists and settings become the backup") {
+                sheet.dismiss(); restoreReplace = true; pickBackup.launch(arrayOf("application/json", "text/plain", "*/*"))
+            }
+        ))
+        sheet.show()
+    }
+
+    private fun doRestore(uri: Uri) {
+        try {
+            val text = contentResolver.openInputStream(uri)!!.use { String(it.readBytes(), Charsets.UTF_8) }
+            val o = JSONObject(text)
+            if (o.optString("app") != "yvibe" || o.optJSONObject("lib") == null) {
+                Toast.makeText(this, "This is not a YVIBE backup file", Toast.LENGTH_LONG).show()
+                return
+            }
+            Lib.import(applicationContext, o.getJSONObject("lib"), restoreReplace)
+            val p = o.optJSONObject("prefs")
+            if (restoreReplace && p != null) {
+                val e = getSharedPreferences("yvibe", MODE_PRIVATE).edit()
+                for (k in listOf("s_bg", "s_mini", "s_hist")) if (p.has(k)) e.putBoolean(k, p.optBoolean(k))
+                if (p.has("theme")) e.putString("theme", p.optString("theme", "system"))
+                e.commit()
+            }
+            Toast.makeText(this, "Restored. Restarting…", Toast.LENGTH_SHORT).show()
+            restartApp()
+        } catch (e: Exception) {
+            Toast.makeText(this, "Could not restore: " + e.message, Toast.LENGTH_LONG).show()
         }
     }
 
@@ -1820,6 +1906,10 @@ document.getElementById('app').innerHTML =
   sec('Downloads') + '<div class="card">' +
     act('downloads', 'dl', 'Downloaded files', 'Videos: Movies/YVIBE · Audio: Music/YVIBE · Images: Pictures/YVIBE') +
   '</div>' +
+  sec('Backup and restore') + '<div class="card">' +
+    act('backup', 'dl', 'Back up now', 'Saved, liked, watch later, playlists, subscriptions, history and settings go to one file in Downloads') +
+    act('restore', 'list', 'Restore from a backup', 'Add to, or replace, what is on this phone') +
+  '</div>' +
   sec('Notifications') + '<div class="card">' +
     act('notif', 'bell', 'Notification settings', 'Allow or block the player notification') +
   '</div>' +
@@ -1856,6 +1946,8 @@ document.getElementById('app').onclick = function (e) {
   var id = a.getAttribute('data-act');
   if (id === 'downloads') location.href = 'https://yvibe.local/library#downloads';
   else if (id === 'notif') YV.notifSettings();
+  else if (id === 'backup') YV.backup();
+  else if (id === 'restore') YV.restore();
   else if (id === 'welcome') YV.resetWelcome();
   else if (id.indexOf('m:') === 0) location.href = 'https://yvibe.local/account#' + id.slice(2);
   else if (id.indexOf('u:') === 0) location.href = id.slice(2);
