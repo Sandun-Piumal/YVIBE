@@ -858,6 +858,11 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun itemMenu(id: String, title: String, channel: String, isShort: Boolean) {
+            runOnUiThread { showItemMenu(id, title, channel, isShort) }
+        }
+
+        @JavascriptInterface
         fun toast(msg: String) {
             runOnUiThread { Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show() }
         }
@@ -1071,6 +1076,48 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, if (added) "Added to " + name else "Already in " + name, Toast.LENGTH_SHORT).show()
             })
         }
+        sheet.setRows(rows)
+        sheet.show()
+    }
+
+    private fun showItemMenu(id: String, titleIn: String, channel: String, isShort: Boolean) {
+        val ctx = applicationContext
+        val title = if (titleIn.isBlank()) "Video" else titleIn
+        val url = if (isShort) "https://www.youtube.com/shorts/" + id else "https://youtu.be/" + id
+        val sheet = Sheet(this, title, navInset)
+        val later = Lib.has(ctx, "later", id)
+        val saved = Lib.has(ctx, "saved", id)
+        val rows = ArrayList<Sheet.Row>()
+        rows.add(Sheet.Row(R.drawable.ic_dr_later, if (later) "Remove from Watch later" else "Save to Watch later", "") {
+            sheet.dismiss()
+            if (later) Lib.remove(ctx, "later", id) else Lib.add(ctx, "later", id, title, channel, if (isShort) "short" else "")
+            Toast.makeText(this, if (later) "Removed from Watch later" else "Saved to Watch later", Toast.LENGTH_SHORT).show()
+            refreshLib()
+        })
+        rows.add(Sheet.Row(R.drawable.ic_dr_list, "Add to playlist", "") {
+            sheet.dismiss()
+            showPlaylistSheet(id, title, channel)
+        })
+        rows.add(Sheet.Row(R.drawable.ic_dr_saved, if (saved) "Remove from Saved" else "Save", "") {
+            sheet.dismiss()
+            if (saved) Lib.remove(ctx, "saved", id) else Lib.add(ctx, "saved", id, title, channel, if (isShort) "short" else "")
+            Toast.makeText(this, if (saved) "Removed from Saved" else "Saved", Toast.LENGTH_SHORT).show()
+            refreshLib()
+        })
+        rows.add(Sheet.Row(R.drawable.ic_dl_video, "Download", "") {
+            sheet.dismiss()
+            showDownload(id, title, "")
+        })
+        rows.add(Sheet.Row(R.drawable.ic_share_apps, "Share", "") {
+            sheet.dismiss()
+            showShare(url, title)
+        })
+        rows.add(Sheet.Row(R.drawable.ic_link, "Copy link", "") {
+            sheet.dismiss()
+            val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("link", url))
+            Toast.makeText(this, "Link copied", Toast.LENGTH_SHORT).show()
+        })
         sheet.setRows(rows)
         sheet.show()
     }
@@ -3718,6 +3765,67 @@ document.getElementById('app').onclick = function (e) {
     for (var i = 0; i < btns.length; i++) btns[i].click();
   }
   setInterval(tick, 300);
+})();
+
+// ---------- feed item three-dot menu: replaced by our own sheet ----------
+(function () {
+  if (window.__yvItemMenu) return;
+  window.__yvItemMenu = true;
+  var CONT = 'ytm-video-with-context-renderer,ytm-compact-video-renderer,ytm-rich-item-renderer,' +
+    'yt-lockup-view-model,ytm-shorts-lockup-view-model,ytm-reel-item-renderer,ytm-playlist-video-renderer,' +
+    'ytm-media-item,ytm-compact-radio-renderer';
+  function menuBtn(t) {
+    for (var e = t, n = 0; e && e !== document.body && n < 6; e = e.parentElement, n++) {
+      if (e.tagName === 'BUTTON' || e.getAttribute && e.getAttribute('role') === 'button' || (e.tagName || '').indexOf('-') > 0) {
+        var a = ((e.getAttribute && e.getAttribute('aria-label')) || '').toLowerCase();
+        var c = ((e.className && e.className.baseVal === undefined ? e.className : '') + '').toLowerCase();
+        if (/action menu|more options|more actions|^more$/.test(a) || /media-item-menu|menu-button|__menu/.test(c)) return e;
+      }
+    }
+    return null;
+  }
+  function idOf(h) {
+    var m = /[?&]v=([\w-]{6,})/.exec(h) || /\/shorts\/([\w-]{6,})/.exec(h);
+    return m ? m[1] : null;
+  }
+  function find(btn) {
+    var node = btn;
+    for (var n = 0; node && node !== document.body && n < 10; node = node.parentElement, n++) {
+      var as = node.querySelectorAll ? node.querySelectorAll('a[href*="/watch?v="],a[href*="/shorts/"]') : [];
+      var ids = {}, cnt = 0, first = null, short = false;
+      for (var i = 0; i < as.length; i++) {
+        var id = idOf(as[i].getAttribute('href') || '');
+        if (id && !ids[id]) { ids[id] = 1; cnt++; if (!first) { first = id; short = (as[i].getAttribute('href') || '').indexOf('/shorts/') >= 0; } }
+      }
+      if (cnt > 1) return null;
+      if (cnt === 1) return { id: first, short: short, box: node };
+    }
+    return null;
+  }
+  function txt(box, sels) {
+    for (var i = 0; i < sels.length; i++) {
+      var e = box.querySelector(sels[i]);
+      var t = e && (e.getAttribute('title') || e.textContent || '').replace(/\s+/g, ' ').trim();
+      if (t) return t;
+    }
+    return '';
+  }
+  document.addEventListener('click', function (ev) {
+    try {
+      if (!window.YV || !YV.itemMenu) return;
+      var btn = menuBtn(ev.target);
+      if (!btn) return;
+      var r = find(btn);
+      if (!r) return;
+      var title = txt(r.box, ['h3', '.media-item-headline', '.yt-lockup-metadata-view-model-wiz__title', '[class*="headline"]', 'a[title]']);
+      if (!title) { var a = r.box.querySelector('a[aria-label]'); title = a ? a.getAttribute('aria-label') : ''; }
+      var chan = txt(r.box, ['.subhead-text', '.media-item-byline', '.yt-content-metadata-view-model-wiz__metadata-text', 'ytm-badge-and-byline-renderer', '[class*="byline"]']);
+      ev.preventDefault();
+      ev.stopPropagation();
+      ev.stopImmediatePropagation();
+      YV.itemMenu(r.id, title, chan, r.short);
+    } catch (e) {}
+  }, true);
 })();
 """
     }
