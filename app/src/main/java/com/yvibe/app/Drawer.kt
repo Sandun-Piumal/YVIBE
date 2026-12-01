@@ -279,6 +279,17 @@ class Drawer(
         val name = sp.getString("acct_name", "") ?: ""
         val photo = sp.getString("acct_photo", "") ?: ""
         if (email.isBlank() && name.isBlank()) {
+            if (Profile.has(ctx)) {
+                // no Google account: show the local profile
+                acctBox.visibility = View.VISIBLE
+                nameTv.text = Profile.full(ctx)
+                mailTv.text = "Local profile"
+                mailTv.visibility = View.VISIBLE
+                photoUrl = "local"
+                val pic = Profile.photo(ctx)
+                if (pic != null) avatar.setImageBitmap(pic) else avatar.setImageDrawable(initial(Profile.full(ctx)))
+                return
+            }
             acctBox.visibility = View.GONE
             photoUrl = ""
             return
