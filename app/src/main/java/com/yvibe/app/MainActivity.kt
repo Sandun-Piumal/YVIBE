@@ -709,17 +709,20 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        /** the page says a video finished: the next video of the playlist, or "" */
+        /** the page says a video finished: move on to the next video of the playlist (if there is one) */
         @JavascriptInterface
-        fun queueEnded(vid: String): String {
+        fun queueEnded(vid: String) {
             val at = queue.indexOf(vid)
-            if (at < 0) return ""
-            if (at + 1 >= queue.size) {
-                queue.clear()
-                runOnUiThread { Toast.makeText(this@MainActivity, "End of playlist", Toast.LENGTH_SHORT).show() }
-                return ""
+            if (at < 0) return
+            runOnUiThread {
+                if (at + 1 >= queue.size) {
+                    queue.clear()
+                    Toast.makeText(this@MainActivity, "End of playlist", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(this@MainActivity, "Next: " + (at + 2) + " / " + queue.size, Toast.LENGTH_SHORT).show()
+                    web.loadUrl("https://m.youtube.com/watch?v=" + queue[at + 1])
+                }
             }
-            return "https://m.youtube.com/watch?v=" + queue[at + 1]
         }
 
         @JavascriptInterface
@@ -2316,18 +2319,25 @@ document.getElementById('app').onclick = function (e) {
     }
   }
 
-  // a playlist from the library: when a video ends, go to the next one
+  // a playlist from the library: when a video ends (or is about to), go to the next one
   if (!window.__yvEnd) {
     window.__yvEnd = true;
-    document.addEventListener('ended', function (e) {
+    var doneFor = '';
+    var onEnd = function (e) {
       try {
-        if (!e.target || e.target.tagName !== 'VIDEO') return;
-        var v = vidId();
-        if (!v) return;
-        var u = YV.queueEnded(v);
-        if (u) location.href = u;
+        var v = e.target;
+        if (!v || v.tagName !== 'VIDEO') return;
+        var id = vidId();
+        if (!id || doneFor === id) return;
+        if (document.querySelector('.ad-showing, .ytp-ad-player-overlay, [class*="ad-interrupting"]')) return;
+        if (!(v.duration > 5)) return;
+        if (e.type !== 'ended' && v.duration - v.currentTime > 1.2) return;
+        doneFor = id;
+        YV.queueEnded(id);
       } catch (x) {}
-    }, true);
+    };
+    document.addEventListener('ended', onEnd, true);
+    document.addEventListener('timeupdate', onEnd, true);
   }
 
   // ---- owner row: hide "•••", put "Playlist" and "Later" on that line ----
