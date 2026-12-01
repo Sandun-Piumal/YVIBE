@@ -245,7 +245,7 @@ class MainActivity : AppCompatActivity() {
                 "saved" -> LIB_URL
                 "downloads" -> LIB_URL + "#downloads"
                 "playlists" -> LIB_URL + "#playlists"
-                "liked" -> "$BASE/playlist?list=LL"
+                "liked" -> LIB_URL + "#liked"
                 "later" -> LIB_URL + "#later"
                 else -> SETTINGS_URL
             }
@@ -662,6 +662,29 @@ class MainActivity : AppCompatActivity() {
                 Lib.add(applicationContext, "saved", id, title, channel, "short")
                 true
             }
+        }
+
+        @JavascriptInterface
+        fun isLiked(id: String): Boolean = Lib.has(applicationContext, "liked", id)
+
+        @JavascriptInterface
+        fun isDisliked(id: String): Boolean = Lib.has(applicationContext, "disliked", id)
+
+        /** like / unlike kept on the phone (works signed in or not); a like clears a dislike */
+        @JavascriptInterface
+        fun setLiked(id: String, title: String, channel: String, on: Boolean) {
+            if (on) {
+                Lib.remove(applicationContext, "disliked", id)
+                Lib.add(applicationContext, "liked", id, title, channel)
+            } else Lib.remove(applicationContext, "liked", id)
+        }
+
+        @JavascriptInterface
+        fun setDisliked(id: String, title: String, channel: String, on: Boolean) {
+            if (on) {
+                Lib.remove(applicationContext, "liked", id)
+                Lib.add(applicationContext, "disliked", id, title, channel)
+            } else Lib.remove(applicationContext, "disliked", id)
         }
 
         @JavascriptInterface
@@ -1420,6 +1443,7 @@ html.dk .clear{color:#B79BFF}
 <body>
 <div class="tabs">
   <button class="tab" id="t-saved">Saved</button>
+  <button class="tab" id="t-liked">Liked</button>
   <button class="tab" id="t-later">Watch later</button>
   <button class="tab" id="t-playlists">Playlists</button>
   <button class="tab" id="t-history">History</button>
@@ -1430,7 +1454,7 @@ html.dk .clear{color:#B79BFF}
 var kind = 'saved', plOpen = null;
 function fromHash() {
   var h = location.hash;
-  kind = h === '#history' ? 'history' : (h === '#downloads' ? 'downloads' : (h === '#later' ? 'later' : (h === '#playlists' ? 'playlists' : 'saved')));
+  kind = h === '#history' ? 'history' : (h === '#downloads' ? 'downloads' : (h === '#later' ? 'later' : h === '#liked' ? 'liked' : (h === '#playlists' ? 'playlists' : 'saved')));
   plOpen = null;
 }
 fromHash();
@@ -1496,6 +1520,7 @@ function renderPlaylists(box) {
 }
 function render() {
   document.getElementById('t-saved').className = 'tab' + (kind === 'saved' ? ' on' : '');
+  document.getElementById('t-liked').className = 'tab' + (kind === 'liked' ? ' on' : '');
   document.getElementById('t-later').className = 'tab' + (kind === 'later' ? ' on' : '');
   document.getElementById('t-playlists').className = 'tab' + (kind === 'playlists' ? ' on' : '');
   document.getElementById('t-history').className = 'tab' + (kind === 'history' ? ' on' : '');
@@ -1515,13 +1540,15 @@ function render() {
     if (kind === 'downloads') { box.innerHTML = pills + '<div class="empty"><b>No downloads</b>Videos, thumbnails and audio you download will be listed here.</div>'; return; }
     box.innerHTML = kind === 'saved'
       ? '<div class="empty"><b>Nothing saved yet</b>Tap Save under a video and it will show up here.</div>'
-      : (kind === 'later'
+      : (kind === 'liked'
+        ? '<div class="empty"><b>No liked videos</b>Videos you like are kept here, even when you are not signed in.</div>'
+      : kind === 'later'
         ? '<div class="empty"><b>Nothing in Watch later</b>Tap Later on a video to keep it for another time.</div>'
         : '<div class="empty"><b>No watch history</b>Videos you watch will be listed here.</div>');
     return;
   }
   var h = pills + '<div class="bar"><span class="cnt">' + items.length + (kind === 'downloads' ? (items.length === 1 ? ' file' : ' files') : (items.length === 1 ? ' video' : ' videos')) +
-          '</span><button class="clear" id="clr">' + ((kind === 'saved' || kind === 'later') ? 'Remove all' : (kind === 'downloads' ? 'Clear list' : 'Clear history')) + '</button></div>';
+          '</span><button class="clear" id="clr">' + ((kind === 'saved' || kind === 'later' || kind === 'liked') ? 'Remove all' : (kind === 'downloads' ? 'Clear list' : 'Clear history')) + '</button></div>';
   var lastDay = '';
   for (var i = 0; i < items.length; i++) {
     var it = items[i];
@@ -1544,6 +1571,7 @@ function render() {
   box.innerHTML = h;
 }
 document.getElementById('t-saved').onclick = function () { kind = 'saved'; history.replaceState(null, '', '#saved'); render(); };
+document.getElementById('t-liked').onclick = function () { kind = 'liked'; history.replaceState(null, '', '#liked'); render(); };
 document.getElementById('t-later').onclick = function () { kind = 'later'; history.replaceState(null, '', '#later'); render(); };
 document.getElementById('t-playlists').onclick = function () { kind = 'playlists'; plOpen = null; history.replaceState(null, '', '#playlists'); render(); };
 window.onhashchange = function () { fromHash(); render(); };
@@ -1576,7 +1604,7 @@ document.getElementById('list').onclick = function (e) {
   var rm = e.target.closest('.rm');
   if (rm) { YV.libRemove(kind, rm.getAttribute('data-rm')); render(); return; }
   if (e.target.closest('#clr')) {
-    if (confirm(kind === 'later' ? 'Remove all Watch later videos?' : kind === 'saved' ? 'Remove all saved videos?' : (kind === 'downloads' ? 'Clear the downloads list? (files stay in your gallery)' : 'Clear your watch history?'))) { YV.libClear(kind); render(); }
+    if (confirm(kind === 'liked' ? 'Remove all liked videos?' : kind === 'later' ? 'Remove all Watch later videos?' : kind === 'saved' ? 'Remove all saved videos?' : (kind === 'downloads' ? 'Clear the downloads list? (files stay in your gallery)' : 'Clear your watch history?'))) { YV.libClear(kind); render(); }
     return;
   }
   var c = e.target.closest('.card');
@@ -2463,11 +2491,22 @@ document.getElementById('app').onclick = function (e) {
     var vid = vidId();
     if (!vid) return;
     var inf = info();
-    if (a === 'like') {
-      var l = find(RE_LIKE); if (l) l.click();
-      setTimeout(sync, 400);
-    } else if (a === 'dislike') {
-      var d = find(RE_DISLIKE); if (d) d.click();
+    if (a === 'like' || a === 'dislike') {
+      // kept on the phone always; sent to YouTube too when signed in
+      var isL = a === 'like';
+      var ob = find(isL ? RE_LIKE : RE_DISLIKE);
+      var srv = !!ob && ob.getAttribute('aria-pressed') === 'true';
+      var loc = isL ? YV.isLiked(vid) : YV.isDisliked(vid);
+      var signed = false;
+      try { signed = !!(window.ytcfg && ytcfg.get && ytcfg.get('LOGGED_IN')); } catch (x) {}
+      if (srv || loc) {
+        if (srv && ob) ob.click();
+        if (isL) YV.setLiked(vid, inf[0], inf[1], false); else YV.setDisliked(vid, inf[0], inf[1], false);
+      } else {
+        if (signed && ob) ob.click();
+        if (isL) YV.setLiked(vid, inf[0], inf[1], true); else YV.setDisliked(vid, inf[0], inf[1], true);
+      }
+      sync();
       setTimeout(sync, 400);
     } else if (a === 'share') {
       YV.share('https://m.youtube.com/watch?v=' + vid, inf[0]);
@@ -2486,8 +2525,10 @@ document.getElementById('app').onclick = function (e) {
     var bar = document.querySelector('.yv-acts');
     if (!bar) return;
     var l = find(RE_LIKE), d = find(RE_DISLIKE);
-    bar.querySelector('[data-a="like"]').classList.toggle('on', !!l && l.getAttribute('aria-pressed') === 'true');
-    bar.querySelector('[data-a="dislike"]').classList.toggle('on', !!d && d.getAttribute('aria-pressed') === 'true');
+    var lk = false, dk = false;
+    try { lk = YV.isLiked(vidId()); dk = YV.isDisliked(vidId()); } catch (x) {}
+    bar.querySelector('[data-a="like"]').classList.toggle('on', lk || (!!l && l.getAttribute('aria-pressed') === 'true'));
+    bar.querySelector('[data-a="dislike"]').classList.toggle('on', dk || (!!d && d.getAttribute('aria-pressed') === 'true'));
     var sv = bar.querySelector('[data-a="save"]');
     var saved = false;
     try { saved = YV.isSaved(vidId()); } catch (e) {}
