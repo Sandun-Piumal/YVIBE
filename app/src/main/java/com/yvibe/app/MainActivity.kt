@@ -240,7 +240,12 @@ class MainActivity : AppCompatActivity() {
         drawer = Drawer(this, findViewById<FrameLayout>(R.id.root)) { id ->
             val url = when (id) {
                 "home" -> if (hasBrowsed) BASE else START_URL
-                "subs" -> "$BASE/feed/subscriptions"
+                "subs" -> {
+                    val sp = getSharedPreferences("yvibe", MODE_PRIVATE)
+                    // signed in: YouTube's own feed; otherwise the channels kept on this phone
+                    if ((sp.getString("acct_email", "") ?: "").isNotBlank() || (sp.getString("acct_name", "") ?: "").isNotBlank()) "$BASE/feed/subscriptions"
+                    else ACCOUNT_URL + "#subs"
+                }
                 "history" -> LIB_URL + "#history"
                 "saved" -> LIB_URL
                 "downloads" -> LIB_URL + "#downloads"
@@ -1519,6 +1524,7 @@ function dayLabel(ts) {
   if (diff === 1) return 'Yesterday';
   return d.toDateString().slice(4);
 }
+function chName(it) { return it.title || String(it.id).replace(/^\/(channel\/|@)?/, '') || '?'; }
 function pls() {
   try { return JSON.parse(YV.libGet('playlists')); } catch (e) { return []; }
 }
@@ -1602,8 +1608,8 @@ function render() {
     }
     if (kind === 'subs') {
       h += '<div class="card" data-ch="' + esc(it.id) + '">' +
-           '<div class="ic" style="font-weight:700;font-size:22px;color:#7C3AED">' + esc((it.title || '?').charAt(0).toUpperCase()) + '</div>' +
-           '<div class="inf"><div class="ti">' + esc(it.title) + '</div><div class="ch">' + esc(it.id) + '</div></div>' +
+           '<div class="ic" style="font-weight:700;font-size:22px;color:#7C3AED">' + esc(chName(it).charAt(0).toUpperCase()) + '</div>' +
+           '<div class="inf"><div class="ti">' + esc(chName(it)) + '</div><div class="ch">' + esc(it.id) + '</div></div>' +
            '<button class="rm" data-rm="' + esc(it.id) + '">' + TRASH + '</button></div>';
       continue;
     }
@@ -1953,6 +1959,7 @@ document.getElementById('app').onclick = function (e) {
             .yv-act.on svg { stroke: #FFFFFF; }
             .yv-subbtn { flex: 0 0 auto; height: 36px; padding: 0 18px; border-radius: 18px; border: 0; background: #1E1B3A; color: #FFFFFF;
                          font: 600 14px Roboto, sans-serif; margin-left: 8px; }
+            .yv-subbtn.yv-subwide { width: 100%; height: 48px; border-radius: 24px; margin: 0; font-size: 16px; }
             .yv-subbtn.on { background: #EDE5FF; color: #5B21B6; }
             html.yv-dk .yv-subbtn { background: #F1ECFF; color: #1E1B3A; }
             html.yv-dk .yv-subbtn.on { background: rgba(255,255,255,0.12); color: #F1ECFF; }
@@ -2521,43 +2528,66 @@ document.getElementById('app').onclick = function (e) {
     m.classList.toggle('on', on);
   }
 
-  // Subscribe: the site's own button when signed in (mirrored on the phone); our own one when not
-  function subscribeLocal(row) {
+  // Subscribe: the site's own button when signed in (mirrored on the phone); our own one when not.
+  // row = the owner row on a video page (null on a channel page)
+  function subscribeLocal(row, path, name, wideBtn) {
     var sb = subBtn();
-    if (!sb) return;
-    var path = chanPath(row);
-    var holder = sb;
-    while (holder.parentElement && holder.parentElement !== row && holder.parentElement.children.length === 1 &&
-           !holder.parentElement.querySelector('img, a[href]')) holder = holder.parentElement;
+    if (!sb || !path) return;
+    var holder = sb, n = 0;
+    while (holder.parentElement && holder.parentElement !== row && n < 3 && holder.parentElement.children.length === 1 &&
+           !holder.parentElement.querySelector('img, a[href]')) { holder = holder.parentElement; n++; }
     var mine = document.querySelector('.yv-subbtn');
-    if (!signedIn() && path) {
+    if (!signedIn()) {
       holder.classList.add('yv-hide');
       holder.setAttribute('data-yvh', '1');
       if (!mine || mine.getAttribute('data-p') !== path || mine.parentNode !== holder.parentNode) {
         if (mine) mine.remove();
         mine = document.createElement('button');
-        mine.className = 'yv-subbtn';
+        mine.className = 'yv-subbtn' + (wideBtn ? ' yv-subwide' : '');
         mine.setAttribute('data-p', path);
+        mine.setAttribute('data-n', name || '');
         mine.addEventListener('click', function (e) {
           e.stopPropagation();
           e.preventDefault();
           var on = !YV.isSub(path);
-          YV.setSub(path, info()[1], on);
+          YV.setSub(path, mine.getAttribute('data-n') || path.replace(/^\/(channel\/|@)?/, ''), on);
           syncSub();
           YV.toast(on ? 'Subscribed' : 'Unsubscribed');
         }, true);
         holder.parentNode.insertBefore(mine, holder.nextSibling);
-      }
+      } else if (name) mine.setAttribute('data-n', name);
       syncSub();
     } else {
       if (mine) mine.remove();
       if (holder.getAttribute('data-yvh')) { holder.classList.remove('yv-hide'); holder.removeAttribute('data-yvh'); }
-      if (path) {
-        var on2 = /^subscribed/i.test(((sb.getAttribute('aria-label') || '') + ' ' + (sb.textContent || '')).trim());
-        try { if (YV.isSub(path) !== on2) YV.setSub(path, info()[1], on2); } catch (e) {}
-      }
+      var on2 = /^subscribed/i.test(((sb.getAttribute('aria-label') || '') + ' ' + (sb.textContent || '')).trim());
+      try { if (YV.isSub(path) !== on2) YV.setSub(path, name || path.replace(/^\/(channel\/|@)?/, ''), on2); } catch (e) {}
     }
   }
+
+  function chanName(row) {
+    var a = row.querySelector('a[href^="/@"], a[href^="/channel/"]');
+    var t = a ? ((a.textContent || '').trim() || (a.getAttribute('aria-label') || '').trim()) : '';
+    if (!t) { var im = row.querySelector('img[alt]'); t = im ? (im.getAttribute('alt') || '').trim() : ''; }
+    if (!t) t = (info()[1] || '').trim();
+    return t;
+  }
+
+  // channel pages: the big Subscribe button gets the same treatment
+  function chanPage() {
+    var m = location.pathname.match(/^\/(@[^\/]+|channel\/[^\/]+|c\/[^\/]+|user\/[^\/]+)/);
+    return m ? '/' + m[1] : '';
+  }
+  setInterval(function () {
+    try {
+      var p = chanPage();
+      if (!p) { if (!vidId()) { var st = document.querySelector('.yv-subbtn'); if (st) st.remove(); } return; }
+      var h = document.querySelector('h1');
+      var nm = h ? (h.textContent || '').trim() : '';
+      if (!nm) nm = (document.title || '').split(' - YouTube')[0].trim();
+      subscribeLocal(null, p, nm, true);
+    } catch (e) {}
+  }, 1000);
 
   function ownerBtns() {
     var vid = vidId();
@@ -2565,7 +2595,7 @@ document.getElementById('app').onclick = function (e) {
     var o = ownerRow();
     if (!o) return;
     var row = o.row, sub = o.sub;
-    try { subscribeLocal(row); } catch (e) {}
+    try { subscribeLocal(row, chanPath(row), chanName(row), false); } catch (e) {}
     // hide icon-only buttons (the "•••") that are not part of the subscribe block
     var more = null;
     var cands = row.querySelectorAll('button, ytm-menu-renderer');
