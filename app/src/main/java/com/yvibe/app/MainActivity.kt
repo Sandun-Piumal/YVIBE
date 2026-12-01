@@ -793,19 +793,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun askPlaylistName(done: (String) -> Unit) {
-        val input = EditText(this)
-        input.hint = "Playlist name"
-        input.setSingleLine()
-        input.setPadding(dp(24), dp(16), dp(24), dp(8))
-        androidx.appcompat.app.AlertDialog.Builder(this)
-            .setTitle("New playlist")
-            .setView(input)
-            .setPositiveButton("Create") { _, _ ->
-                val n = input.text.toString().trim()
-                if (n.isNotEmpty()) done(n)
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
+        PromptDialog.show(this, "New playlist", "Playlist name", "Create", done)
     }
 
     private fun showPlaylistSheet(vid: String, title: String, channel: String) {
@@ -1443,6 +1431,7 @@ function fromHash() {
   plOpen = null;
 }
 fromHash();
+try { if (kind === 'playlists' && history.state && history.state.pl) plOpen = history.state.pl; } catch (e) {}
 var flt = 'all';
 var LISTI = '<svg viewBox="0 0 24 24"><path d="M4 6h12 M4 12h12 M4 18h8 M18 14v6 M15 17h6"/></svg>';
 var ICONS = {video:'<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9l5 3-5 3z"/></svg>', image:'<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="M4 18l5-5 4 4 3-3 4 4"/></svg>', audio:'<svg viewBox="0 0 24 24"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg>'};
@@ -1555,15 +1544,19 @@ document.getElementById('t-saved').onclick = function () { kind = 'saved'; histo
 document.getElementById('t-later').onclick = function () { kind = 'later'; history.replaceState(null, '', '#later'); render(); };
 document.getElementById('t-playlists').onclick = function () { kind = 'playlists'; plOpen = null; history.replaceState(null, '', '#playlists'); render(); };
 window.onhashchange = function () { fromHash(); render(); };
+// "back" inside a playlist returns to the list of playlists
+window.onpopstate = function (e) {
+  if (kind === 'playlists') { plOpen = (e.state && e.state.pl) ? e.state.pl : null; render(); }
+};
 document.getElementById('t-history').onclick = function () { kind = 'history'; history.replaceState(null, '', '#history'); render(); };
 document.getElementById('t-downloads').onclick = function () { kind = 'downloads'; history.replaceState(null, '', '#downloads'); render(); };
 document.getElementById('list').onclick = function (e) {
   if (kind === 'playlists') {
     if (e.target.closest('#plnew')) { YV.plNew(); return; }
-    if (e.target.closest('#plback')) { plOpen = null; render(); return; }
+    if (e.target.closest('#plback')) { if (history.state && history.state.pl) history.back(); else { plOpen = null; render(); } return; }
     if (e.target.closest('#plplay')) { YV.plPlay(plOpen, ''); return; }
     if (e.target.closest('#pldel')) {
-      if (confirm('Delete this playlist?')) { YV.plDelete(plOpen); plOpen = null; render(); }
+      if (confirm('Delete this playlist?')) { YV.plDelete(plOpen); if (history.state && history.state.pl) history.back(); else { plOpen = null; render(); } }
       return;
     }
     var pr = e.target.closest('[data-plrm]');
@@ -1571,7 +1564,7 @@ document.getElementById('list').onclick = function (e) {
     var pd = e.target.closest('[data-pldel]');
     if (pd) { if (confirm('Delete this playlist?')) { YV.plDelete(pd.getAttribute('data-pldel')); render(); } return; }
     var pc = e.target.closest('.card');
-    if (pc && pc.getAttribute('data-pl')) { plOpen = pc.getAttribute('data-pl'); render(); return; }
+    if (pc && pc.getAttribute('data-pl')) { plOpen = pc.getAttribute('data-pl'); history.pushState({ pl: plOpen }, '', '#playlists'); render(); return; }
     if (pc && pc.getAttribute('data-id')) YV.plPlay(plOpen, pc.getAttribute('data-id'));
     return;
   }
