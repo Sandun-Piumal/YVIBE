@@ -858,6 +858,11 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun playlistMenu(listId: String, title: String, url: String, itemsJson: String) {
+            runOnUiThread { showPlaylistMenu(listId, title, url, itemsJson) }
+        }
+
+        @JavascriptInterface
         fun itemMenu(id: String, title: String, channel: String, isShort: Boolean) {
             runOnUiThread { showItemMenu(id, title, channel, isShort) }
         }
@@ -1076,6 +1081,40 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, if (added) "Added to " + name else "Already in " + name, Toast.LENGTH_SHORT).show()
             })
         }
+        sheet.setRows(rows)
+        sheet.show()
+    }
+
+    private fun showPlaylistMenu(listId: String, titleIn: String, url: String, itemsJson: String) {
+        val ctx = applicationContext
+        val title = if (titleIn.isBlank()) "Playlist" else titleIn
+        val sheet = Sheet(this, title, navInset)
+        val rows = ArrayList<Sheet.Row>()
+        rows.add(Sheet.Row(R.drawable.ic_dr_saved, "Save playlist to Library", "Copies these videos into your own playlist") {
+            sheet.dismiss()
+            try {
+                val arr = org.json.JSONArray(itemsJson)
+                val pid = Lib.plCreate(ctx, title)
+                for (i in 0 until arr.length()) {
+                    val it = arr.getJSONArray(i)
+                    Lib.plAdd(ctx, pid, it.getString(0), it.optString(1), it.optString(2))
+                }
+                Toast.makeText(this, "Saved " + arr.length() + " videos", Toast.LENGTH_SHORT).show()
+                refreshLib()
+            } catch (e: Exception) {
+                Toast.makeText(this, "Could not save playlist", Toast.LENGTH_SHORT).show()
+            }
+        })
+        rows.add(Sheet.Row(R.drawable.ic_share_apps, "Share playlist", "") {
+            sheet.dismiss()
+            showShare(url, title)
+        })
+        rows.add(Sheet.Row(R.drawable.ic_link, "Copy link", "") {
+            sheet.dismiss()
+            val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("link", url))
+            Toast.makeText(this, "Link copied", Toast.LENGTH_SHORT).show()
+        })
         sheet.setRows(rows)
         sheet.show()
     }
@@ -3797,7 +3836,7 @@ document.getElementById('app').onclick = function (e) {
         var id = idOf(as[i].getAttribute('href') || '');
         if (id && !ids[id]) { ids[id] = 1; cnt++; if (!first) { first = id; short = (as[i].getAttribute('href') || '').indexOf('/shorts/') >= 0; } }
       }
-      if (cnt > 1) return null;
+      if (cnt > 1) return { multi: node };
       if (cnt === 1) return { id: first, short: short, box: node };
     }
     return null;
@@ -3817,6 +3856,29 @@ document.getElementById('app').onclick = function (e) {
       if (!btn) return;
       var r = find(btn);
       if (!r) return;
+      if (r.multi) {
+        var lm = /[?&]list=([\w-]+)/.exec(location.search);
+        if (!lm || location.pathname.indexOf('/watch') !== 0 || !YV.playlistMenu) return;
+        var items = [], seen = {};
+        var pa = r.multi.querySelectorAll('a[href*="/watch?v="]');
+        for (var k = 0; k < pa.length && items.length < 200; k++) {
+          var pid = idOf(pa[k].getAttribute('href') || '');
+          if (!pid || seen[pid]) continue;
+          seen[pid] = 1;
+          var pit = pa[k].closest('ytm-compact-video-renderer,ytm-playlist-panel-video-renderer,ytm-video-with-context-renderer,yt-lockup-view-model,li') || pa[k];
+          var ptl = txt(pit, ['h3', '.media-item-headline', '[class*="title"]', '[class*="headline"]']) || pa[k].getAttribute('aria-label') || '';
+          items.push([pid, ptl, txt(pit, ['.subhead-text', '[class*="byline"]'])]);
+        }
+        var ptitle = '';
+        for (var q = btn.parentElement, d = 0; q && d < 6 && !ptitle; q = q.parentElement, d++) {
+          ptitle = txt(q, ['h2', 'h3', '[class*="title"]']);
+        }
+        ev.preventDefault();
+        ev.stopPropagation();
+        ev.stopImmediatePropagation();
+        YV.playlistMenu(lm[1], ptitle, location.href, JSON.stringify(items));
+        return;
+      }
       var title = txt(r.box, ['h3', '.media-item-headline', '.yt-lockup-metadata-view-model-wiz__title', '[class*="headline"]', 'a[title]']);
       if (!title) { var a = r.box.querySelector('a[aria-label]'); title = a ? a.getAttribute('aria-label') : ''; }
       var chan = txt(r.box, ['.subhead-text', '.media-item-byline', '.yt-content-metadata-view-model-wiz__metadata-text', 'ytm-badge-and-byline-renderer', '[class*="byline"]']);
