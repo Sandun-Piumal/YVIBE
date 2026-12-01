@@ -242,9 +242,9 @@ class MainActivity : AppCompatActivity() {
                 "history" -> LIB_URL + "#history"
                 "saved" -> LIB_URL
                 "downloads" -> LIB_URL + "#downloads"
-                "playlists" -> "$BASE/feed/library"
+                "playlists" -> LIB_URL + "#playlists"
                 "liked" -> "$BASE/playlist?list=LL"
-                "later" -> "$BASE/playlist?list=WL"
+                "later" -> LIB_URL + "#later"
                 else -> SETTINGS_URL
             }
             if (id != "home") closeMini(true)
@@ -663,6 +663,36 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun isLater(id: String): Boolean = Lib.has(applicationContext, "later", id)
+
+        @JavascriptInterface
+        fun toggleLater(id: String, title: String, channel: String): Boolean {
+            return if (Lib.has(applicationContext, "later", id)) {
+                Lib.remove(applicationContext, "later", id)
+                false
+            } else {
+                Lib.add(applicationContext, "later", id, title, channel)
+                true
+            }
+        }
+
+        @JavascriptInterface
+        fun plAdd(id: String, title: String, channel: String) {
+            runOnUiThread { showPlaylistSheet(id, title, channel) }
+        }
+
+        @JavascriptInterface
+        fun plNew() {
+            runOnUiThread { askPlaylistName { n -> Lib.plCreate(applicationContext, n); refreshLib() } }
+        }
+
+        @JavascriptInterface
+        fun plDelete(pid: String) { Lib.plDelete(applicationContext, pid) }
+
+        @JavascriptInterface
+        fun plRemoveItem(pid: String, vid: String) { Lib.plRemoveItem(applicationContext, pid, vid) }
+
+        @JavascriptInterface
         fun hist(id: String, title: String, channel: String) {
             if (!pf("hist")) return
             Lib.add(applicationContext, "history", id, title, channel)
@@ -719,6 +749,57 @@ class MainActivity : AppCompatActivity() {
         fun shorts(on: Boolean) {
             runOnUiThread { setShortsMode(on) }
         }
+    }
+
+    // ---------- playlists ----------
+    private fun refreshLib() {
+        if ((web.url ?: "").contains("yvibe.local/library")) web.evaluateJavascript("if(window.render)render()", null)
+    }
+
+    private fun askPlaylistName(done: (String) -> Unit) {
+        val input = EditText(this)
+        input.hint = "Playlist name"
+        input.setSingleLine()
+        input.setPadding(dp(24), dp(16), dp(24), dp(8))
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("New playlist")
+            .setView(input)
+            .setPositiveButton("Create") { _, _ ->
+                val n = input.text.toString().trim()
+                if (n.isNotEmpty()) done(n)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showPlaylistSheet(vid: String, title: String, channel: String) {
+        val sheet = Sheet(this, "Add to playlist", navInset)
+        val rows = ArrayList<Sheet.Row>()
+        rows.add(Sheet.Row(R.drawable.ic_dr_add, "New playlist", "") {
+            sheet.dismiss()
+            askPlaylistName { n ->
+                val id = Lib.plCreate(applicationContext, n)
+                Lib.plAdd(applicationContext, id, vid, title, channel)
+                Toast.makeText(this, "Added to " + n, Toast.LENGTH_SHORT).show()
+            }
+        })
+        val all = Lib.get(applicationContext, "playlists")
+        for (i in 0 until all.length()) {
+            val p = all.getJSONObject(i)
+            val items = p.optJSONArray("items")
+            var has = false
+            if (items != null) for (k in 0 until items.length()) if (items.getJSONObject(k).optString("id") == vid) has = true
+            val n = items?.length() ?: 0
+            val pid = p.optString("id")
+            val name = p.optString("name")
+            rows.add(Sheet.Row(R.drawable.ic_dr_list, name, if (has) "Already added" else n.toString() + (if (n == 1) " video" else " videos")) {
+                sheet.dismiss()
+                val added = Lib.plAdd(applicationContext, pid, vid, title, channel)
+                Toast.makeText(this, if (added) "Added to " + name else "Already in " + name, Toast.LENGTH_SHORT).show()
+            })
+        }
+        sheet.setRows(rows)
+        sheet.show()
     }
 
     // ---------- Share + Download bottom sheets ----------
@@ -1274,8 +1355,9 @@ class MainActivity : AppCompatActivity() {
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;background:#F4F0FF;font-family:Roboto,system-ui,sans-serif;color:#1E1B3A}
 body{padding:14px 14px 130px}
-.tabs{display:flex;gap:10px;margin:2px 0 14px}
-.tab{padding:10px 20px;border-radius:20px;background:rgba(255,255,255,.92);border:1px solid #fff;font-weight:600;font-size:14px;color:#1E1B3A;font-family:inherit}
+.tabs{display:flex;gap:10px;margin:2px -14px 14px;padding:0 14px;overflow-x:auto;white-space:nowrap}
+.tabs::-webkit-scrollbar{display:none}
+.tab{flex:0 0 auto;padding:10px 18px;border-radius:20px;background:rgba(255,255,255,.92);border:1px solid #fff;font-weight:600;font-size:14px;color:#1E1B3A;font-family:inherit}
 .tab.on{background:linear-gradient(135deg,#5B21B6,#7C3AED);color:#fff}
 .bar{display:flex;align-items:center;justify-content:space-between;margin:2px 4px 6px}
 .cnt{color:#6B6890;font-size:13px}
@@ -1311,13 +1393,22 @@ html.dk .clear{color:#B79BFF}
 <body>
 <div class="tabs">
   <button class="tab" id="t-saved">Saved</button>
+  <button class="tab" id="t-later">Watch later</button>
+  <button class="tab" id="t-playlists">Playlists</button>
   <button class="tab" id="t-history">History</button>
   <button class="tab" id="t-downloads">Downloads</button>
 </div>
 <div id="list"></div>
 <script>
-var kind = location.hash === '#history' ? 'history' : (location.hash === '#downloads' ? 'downloads' : 'saved');
+var kind = 'saved', plOpen = null;
+function fromHash() {
+  var h = location.hash;
+  kind = h === '#history' ? 'history' : (h === '#downloads' ? 'downloads' : (h === '#later' ? 'later' : (h === '#playlists' ? 'playlists' : 'saved')));
+  plOpen = null;
+}
+fromHash();
 var flt = 'all';
+var LISTI = '<svg viewBox="0 0 24 24"><path d="M4 6h12 M4 12h12 M4 18h8 M18 14v6 M15 17h6"/></svg>';
 var ICONS = {video:'<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9l5 3-5 3z"/></svg>', image:'<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="M4 18l5-5 4 4 3-3 4 4"/></svg>', audio:'<svg viewBox="0 0 24 24"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg>'};
 var NAMES = {video:'Video', image:'Image', audio:'Audio'};
 var TRASH = '<svg viewBox="0 0 24 24"><path d="M4 7h16 M9 7V4h6v3 M6 7l1 13h10l1-13 M10 11v6 M14 11v6"/></svg>';
@@ -1339,10 +1430,49 @@ function dayLabel(ts) {
   if (diff === 1) return 'Yesterday';
   return d.toDateString().slice(4);
 }
+function pls() {
+  try { return JSON.parse(YV.libGet('playlists')); } catch (e) { return []; }
+}
+function renderPlaylists(box) {
+  var all = pls();
+  var h = '';
+  if (plOpen) {
+    var p = null;
+    for (var a = 0; a < all.length; a++) if (all[a].id === plOpen) p = all[a];
+    if (!p) { plOpen = null; renderPlaylists(box); return; }
+    var its = p.items || [];
+    h += '<div class="bar"><button class="clear" id="plback">\u2039 Playlists</button><button class="clear" id="pldel">Delete playlist</button></div>';
+    h += '<div class="day">' + esc(p.name) + ' \u00b7 ' + its.length + (its.length === 1 ? ' video' : ' videos') + '</div>';
+    if (!its.length) h += '<div class="empty"><b>Empty playlist</b>Tap Playlist under a video to add it here.</div>';
+    for (var i = 0; i < its.length; i++) {
+      var it = its[i];
+      h += '<div class="card" data-id="' + esc(it.id) + '">' +
+           '<div class="th"><img loading="lazy" src="https://i.ytimg.com/vi/' + esc(it.id) + '/mqdefault.jpg"></div>' +
+           '<div class="inf"><div class="ti">' + esc(it.title) + '</div><div class="ch">' + esc(it.channel) + '</div></div>' +
+           '<button class="rm" data-plrm="' + esc(it.id) + '">' + TRASH + '</button></div>';
+    }
+    box.innerHTML = h;
+    return;
+  }
+  h += '<div class="bar"><span class="cnt">' + all.length + (all.length === 1 ? ' playlist' : ' playlists') + '</span><button class="clear" id="plnew">+ New playlist</button></div>';
+  if (!all.length) h += '<div class="empty"><b>No playlists yet</b>Create one here, or tap Playlist under any video.</div>';
+  for (var j = 0; j < all.length; j++) {
+    var q = all[j], n = (q.items || []).length;
+    var first = n ? q.items[0].id : '';
+    h += '<div class="card" data-pl="' + esc(q.id) + '">' +
+         (first ? '<div class="th"><img loading="lazy" src="https://i.ytimg.com/vi/' + esc(first) + '/mqdefault.jpg"></div>' : '<div class="ic">' + LISTI + '</div>') +
+         '<div class="inf"><div class="ti">' + esc(q.name) + '</div><div class="ch">' + n + (n === 1 ? ' video' : ' videos') + '</div></div>' +
+         '<button class="rm" data-pldel="' + esc(q.id) + '">' + TRASH + '</button></div>';
+  }
+  box.innerHTML = h;
+}
 function render() {
   document.getElementById('t-saved').className = 'tab' + (kind === 'saved' ? ' on' : '');
+  document.getElementById('t-later').className = 'tab' + (kind === 'later' ? ' on' : '');
+  document.getElementById('t-playlists').className = 'tab' + (kind === 'playlists' ? ' on' : '');
   document.getElementById('t-history').className = 'tab' + (kind === 'history' ? ' on' : '');
   document.getElementById('t-downloads').className = 'tab' + (kind === 'downloads' ? ' on' : '');
+  if (kind === 'playlists') { renderPlaylists(document.getElementById('list')); return; }
   var items = load(kind);
   if (kind === 'downloads' && flt !== 'all') items = items.filter(function (x) { return x.channel === flt; });
   var box = document.getElementById('list');
@@ -1357,11 +1487,13 @@ function render() {
     if (kind === 'downloads') { box.innerHTML = pills + '<div class="empty"><b>No downloads</b>Videos, thumbnails and audio you download will be listed here.</div>'; return; }
     box.innerHTML = kind === 'saved'
       ? '<div class="empty"><b>Nothing saved yet</b>Tap Save under a video and it will show up here.</div>'
-      : '<div class="empty"><b>No watch history</b>Videos you watch will be listed here.</div>';
+      : (kind === 'later'
+        ? '<div class="empty"><b>Nothing in Watch later</b>Tap Later on a video to keep it for another time.</div>'
+        : '<div class="empty"><b>No watch history</b>Videos you watch will be listed here.</div>');
     return;
   }
   var h = pills + '<div class="bar"><span class="cnt">' + items.length + (kind === 'downloads' ? (items.length === 1 ? ' file' : ' files') : (items.length === 1 ? ' video' : ' videos')) +
-          '</span><button class="clear" id="clr">' + (kind === 'saved' ? 'Remove all' : (kind === 'downloads' ? 'Clear list' : 'Clear history')) + '</button></div>';
+          '</span><button class="clear" id="clr">' + ((kind === 'saved' || kind === 'later') ? 'Remove all' : (kind === 'downloads' ? 'Clear list' : 'Clear history')) + '</button></div>';
   var lastDay = '';
   for (var i = 0; i < items.length; i++) {
     var it = items[i];
@@ -1384,15 +1516,34 @@ function render() {
   box.innerHTML = h;
 }
 document.getElementById('t-saved').onclick = function () { kind = 'saved'; history.replaceState(null, '', '#saved'); render(); };
+document.getElementById('t-later').onclick = function () { kind = 'later'; history.replaceState(null, '', '#later'); render(); };
+document.getElementById('t-playlists').onclick = function () { kind = 'playlists'; plOpen = null; history.replaceState(null, '', '#playlists'); render(); };
+window.onhashchange = function () { fromHash(); render(); };
 document.getElementById('t-history').onclick = function () { kind = 'history'; history.replaceState(null, '', '#history'); render(); };
 document.getElementById('t-downloads').onclick = function () { kind = 'downloads'; history.replaceState(null, '', '#downloads'); render(); };
 document.getElementById('list').onclick = function (e) {
+  if (kind === 'playlists') {
+    if (e.target.closest('#plnew')) { YV.plNew(); return; }
+    if (e.target.closest('#plback')) { plOpen = null; render(); return; }
+    if (e.target.closest('#pldel')) {
+      if (confirm('Delete this playlist?')) { YV.plDelete(plOpen); plOpen = null; render(); }
+      return;
+    }
+    var pr = e.target.closest('[data-plrm]');
+    if (pr) { YV.plRemoveItem(plOpen, pr.getAttribute('data-plrm')); render(); return; }
+    var pd = e.target.closest('[data-pldel]');
+    if (pd) { if (confirm('Delete this playlist?')) { YV.plDelete(pd.getAttribute('data-pldel')); render(); } return; }
+    var pc = e.target.closest('.card');
+    if (pc && pc.getAttribute('data-pl')) { plOpen = pc.getAttribute('data-pl'); render(); return; }
+    if (pc && pc.getAttribute('data-id')) location.href = 'https://m.youtube.com/watch?v=' + pc.getAttribute('data-id');
+    return;
+  }
   var pl = e.target.closest('.pill');
   if (pl) { flt = pl.getAttribute('data-f'); render(); return; }
   var rm = e.target.closest('.rm');
   if (rm) { YV.libRemove(kind, rm.getAttribute('data-rm')); render(); return; }
   if (e.target.closest('#clr')) {
-    if (confirm(kind === 'saved' ? 'Remove all saved videos?' : (kind === 'downloads' ? 'Clear the downloads list? (files stay in your gallery)' : 'Clear your watch history?'))) { YV.libClear(kind); render(); }
+    if (confirm(kind === 'later' ? 'Remove all Watch later videos?' : kind === 'saved' ? 'Remove all saved videos?' : (kind === 'downloads' ? 'Clear the downloads list? (files stay in your gallery)' : 'Clear your watch history?'))) { YV.libClear(kind); render(); }
     return;
   }
   var c = e.target.closest('.card');
@@ -1645,6 +1796,12 @@ document.getElementById('app').onclick = function (e) {
             .yv-d svg { transform: scaleY(-1); }
             .yv-act.on { background: linear-gradient(135deg, #5B21B6, #7C3AED); color: #FFFFFF; }
             .yv-act.on svg { stroke: #FFFFFF; }
+            .yv-owact { display: flex; gap: 8px; align-items: center; margin-left: auto; flex: 0 0 auto; }
+            .yv-oa { display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 13px; border-radius: 18px; border: 1px solid #E4DBFB;
+                     background: rgba(255,255,255,0.92); color: #1E1B3A; font: 600 13px Roboto, sans-serif; white-space: nowrap; }
+            .yv-oa svg { width: 18px; height: 18px; fill: none; stroke: #1E1B3A; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+            .yv-oa.on { background: linear-gradient(135deg, #5B21B6, #7C3AED); color: #FFFFFF; border-color: transparent; }
+            .yv-oa.on svg { stroke: #FFFFFF; }
             .yv-chip-first { margin-left: 12px !important; }
             .yv-chip { background: rgba(255,255,255,0.88) !important; border: 1px solid #FFFFFF !important; border-radius: 16px !important; }
             .yv-chip, .yv-chip * { color: #1E1B3A !important; }
@@ -1686,6 +1843,10 @@ document.getElementById('app').onclick = function (e) {
             html.yv-dk .yv-act svg { stroke: #F1ECFF; }
             html.yv-dk .yv-act.on { background: linear-gradient(135deg, #5B21B6, #7C3AED); color: #FFFFFF; }
             html.yv-dk .yv-act.on svg { stroke: #FFFFFF; }
+            html.yv-dk .yv-oa { background: rgba(255,255,255,0.10); border-color: rgba(255,255,255,0.14); color: #F1ECFF; }
+            html.yv-dk .yv-oa svg { stroke: #F1ECFF; }
+            html.yv-dk .yv-oa.on { background: linear-gradient(135deg, #5B21B6, #7C3AED); color: #FFFFFF; }
+            html.yv-dk .yv-oa.on svg { stroke: #FFFFFF; }
             .yv-thumb { margin-left: 12px !important; margin-right: 12px !important; width: auto !important; border-radius: 16px !important; overflow: hidden !important; }
         """
 
@@ -2029,7 +2190,9 @@ document.getElementById('app').onclick = function (e) {
     dislike: LIKE,
     share: 'M4 12v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7 M12 16V4 M7 9l5-5 5 5',
     download: 'M12 4v12 M7 11l5 5 5-5 M5 20h14',
-    save: 'M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z'
+    save: 'M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z',
+    plist: 'M4 6h12 M4 12h12 M4 18h8 M18 14v6 M15 17h6',
+    later: 'M12 7v5l3 2 M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0'
   };
   var RE_LIKE = /^like\b(?!.*comment)/i;
   var RE_DISLIKE = /^dislike\b(?!.*comment)/i;
@@ -2121,6 +2284,97 @@ document.getElementById('app').onclick = function (e) {
         }
       }
     }
+  }
+
+  // ---- owner row: hide "•••", put "Playlist" and "Later" on that line ----
+  function subBtn() {
+    var bs = document.querySelectorAll('button, ytm-subscribe-button-renderer');
+    for (var i = 0; i < bs.length; i++) {
+      var b = bs[i];
+      if (b.closest('.yv-acts, .yv-owact, .yv-hide, ytm-comment-thread-renderer, [role="dialog"]')) continue;
+      var t = ((b.getAttribute('aria-label') || '') + ' ' + (b.textContent || '')).trim();
+      if (/^(subscribe|subscribed)\b/i.test(t) && b.getBoundingClientRect().width > 20) return b;
+    }
+    return null;
+  }
+
+  function ownerRow() {
+    var sb = subBtn();
+    if (!sb || sb.closest(PLAYER)) return null;
+    var prev = sb, el = sb.parentElement;
+    for (var i = 0; i < 8 && el && el !== document.body; i++) {
+      if (el.getBoundingClientRect().width >= window.innerWidth * 0.85) return { row: el, sub: prev };
+      prev = el;
+      el = el.parentElement;
+    }
+    return null;
+  }
+
+  function oBtn(act, icon, label) {
+    var b = document.createElement('button');
+    b.className = 'yv-oa';
+    b.setAttribute('data-o', act);
+    b.appendChild(svg(icon));
+    var sp = document.createElement('span');
+    sp.textContent = label;
+    b.appendChild(sp);
+    return b;
+  }
+
+  function ownerBtns() {
+    var vid = vidId();
+    var g = document.querySelector('.yv-owact');
+    var o = ownerRow();
+    if (!o) return;
+    var row = o.row, sub = o.sub;
+    // hide icon-only buttons (the "•••") that are not part of the subscribe block
+    var more = null;
+    var cands = row.querySelectorAll('button, ytm-menu-renderer');
+    for (var i = 0; i < cands.length; i++) {
+      var c = cands[i];
+      if (sub.contains(c) || c.closest('.yv-owact')) continue;
+      if ((c.textContent || '').trim() !== '' || c.querySelector('img')) continue;
+      c.classList.add('yv-hide');
+      var top = c;
+      while (top.parentElement && top.parentElement !== row) top = top.parentElement;
+      if (top !== c && !top.contains(sub) && !top.querySelector('img, a[href]')) { top.classList.add('yv-hide'); }
+      more = more || top;
+    }
+    if (!g || g.getAttribute('data-vid') !== vid || g.parentElement !== row) {
+      if (g) g.remove();
+      g = document.createElement('div');
+      g.className = 'yv-owact';
+      g.setAttribute('data-vid', vid);
+      g.appendChild(oBtn('plist', 'plist', 'Playlist'));
+      g.appendChild(oBtn('later', 'later', 'Later'));
+      if (getComputedStyle(row).display.indexOf('flex') < 0) g.style.cssText = 'float:right;margin:4px 0';
+      g.addEventListener('click', function (e) {
+        var b = e.target.closest('.yv-oa');
+        if (!b) return;
+        e.stopPropagation();
+        e.preventDefault();
+        var v = vidId();
+        var inf = info();
+        if (b.getAttribute('data-o') === 'plist') YV.plAdd(v, inf[0], inf[1]);
+        else {
+          var on = YV.toggleLater(v, inf[0], inf[1]);
+          syncLater();
+          YV.toast(on ? 'Added to Watch later' : 'Removed from Watch later');
+        }
+      }, true);
+      row.insertBefore(g, more && more.parentElement === row ? more : null);
+    }
+    syncLater();
+  }
+
+  function syncLater() {
+    var g = document.querySelector('.yv-owact');
+    if (!g) return;
+    var b = g.querySelector('[data-o="later"]');
+    if (!b) return;
+    var on = false;
+    try { on = YV.isLater(vidId()); } catch (e) {}
+    b.classList.toggle('on', on);
   }
 
   function btn(act, icon, label, cls, labelCls) {
@@ -2243,10 +2497,12 @@ document.getElementById('app').onclick = function (e) {
     var bar = document.querySelector('.yv-acts:not(.yv-pacts)');
     if (!vid) {
       if (bar) bar.remove();
+      var og = document.querySelector('.yv-owact');
+      if (og) og.remove();
       return;
     }
     if (vid !== lastVid) { lastVid = vid; tries = 0; bad = 0; }
-    try { hideOriginals(); hideMore(); } catch (e) {}
+    try { hideOriginals(); hideMore(); ownerBtns(); } catch (e) {}
 
     if (!bar || !bar.isConnected || bar.getAttribute('data-vid') !== vid) {
       if (bar) bar.remove();
