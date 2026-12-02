@@ -1564,6 +1564,23 @@ class MainActivity : AppCompatActivity() {
     }
 
     private var inPip = false
+    private var pipMini = false
+    private var pipHeader = View.VISIBLE
+    private var pipNav = View.VISIBLE
+
+    private fun tapWeb() {
+        // a see-through cover takes the tap, so it cannot press anything on the page
+        web.evaluateJavascript("(function(){var e=document.createElement('div');e.id='yvCurtain';e.style.cssText='position:fixed;z-index:2147483647;left:0;top:0;width:100%;height:100%';document.body.appendChild(e);})();", null)
+        val t = android.os.SystemClock.uptimeMillis()
+        val x = web.width / 2f
+        val d = android.view.MotionEvent.obtain(t, t, android.view.MotionEvent.ACTION_DOWN, x, 10f, 0)
+        web.dispatchTouchEvent(d)
+        val up = android.view.MotionEvent.obtain(t, t + 15, android.view.MotionEvent.ACTION_UP, x, 10f, 0)
+        web.dispatchTouchEvent(up)
+        d.recycle()
+        up.recycle()
+        web.evaluateJavascript("var c=document.getElementById('yvCurtain');if(c)c.remove();", null)
+    }
 
     private val PIP_ON_JS = """
 (function () {
@@ -1602,15 +1619,7 @@ class MainActivity : AppCompatActivity() {
         if (!u.contains("/watch") || !PlaybackService.playing) return
         try {
             // WebView only allows fullscreen after a touch, so a tap is sent first
-            val t = android.os.SystemClock.uptimeMillis()
-            val x = web.width / 2f
-            val y = 10f
-            val d = android.view.MotionEvent.obtain(t, t, android.view.MotionEvent.ACTION_DOWN, x, y, 0)
-            web.dispatchTouchEvent(d)
-            val up = android.view.MotionEvent.obtain(t, t + 15, android.view.MotionEvent.ACTION_UP, x, y, 0)
-            web.dispatchTouchEvent(up)
-            d.recycle()
-            up.recycle()
+            tapWeb()
             web.evaluateJavascript(PIP_ON_JS, null)
             enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build())
         } catch (e: Exception) { }
@@ -1623,9 +1632,25 @@ class MainActivity : AppCompatActivity() {
             try { drawer.close() } catch (e: Exception) { }
             web.onResume()
             web.evaluateJavascript("window.__yvBg=true;", null)
+            pipHeader = header.visibility
+            pipNav = bottomNav.visibility
+            tapWeb()
             web.evaluateJavascript(PIP_ON_JS, null)
+            web.postDelayed({
+                if (inPip && customView == null) {
+                    // fullscreen did not start: at least hide our own bars so only the player area shows
+                    header.visibility = View.GONE
+                    bottomNav.visibility = View.GONE
+                    web.evaluateJavascript(MINI_ON_JS, null)
+                    pipMini = true
+                }
+            }, 350)
         } else {
             web.evaluateJavascript(PIP_OFF_JS, null)
+            if (pipMini) web.evaluateJavascript("if(window.__yvMini)window.__yvMini(false);", null)
+            pipMini = false
+            header.visibility = pipHeader
+            bottomNav.visibility = pipNav
             web.postDelayed({ hideCustomView() }, 150)
         }
     }
