@@ -1952,7 +1952,6 @@ html.dk .clear{color:#B79BFF}
   <button class="tab" id="t-downloads">Downloads</button>
 </div>
 <div id="list"></div>
-<div class="st" id="st"></div>
 <script>
 var DEF = 'saved';
 var KINDS = ['saved', 'liked', 'later', 'playlists', 'history', 'downloads', 'subs'];
@@ -2180,6 +2179,7 @@ html.dk .all,html.dk .go{color:#B79BFF}
 <body>
 <div class="bar"><div class="hd">Notifications</div><button class="all" id="all">Mark all read</button></div>
 <div id="list"></div>
+<div class="st" id="st"></div>
 <script>
 function ago(ms) {
   var s = Math.max(0, (Date.now() - ms) / 1000);
@@ -2192,7 +2192,7 @@ function ago(ms) {
 }
 var BELL = '<svg viewBox="0 0 24 24"><path d="M6 17V11a6 6 0 0 1 12 0v6l2 2H4z M10 21h4"/></svg>';
 function load() {
-  var stEl = document.getElementById('st');
+  var stEl = document.getElementById('st') || document.createElement('div');
   try { stEl.textContent = '[v5] ' + YV.notifStatus(); } catch (e) { stEl.textContent = '[v5] status error: ' + e; }
   var items = [];
   try { items = JSON.parse(YV.notifList()); } catch (e) {}
