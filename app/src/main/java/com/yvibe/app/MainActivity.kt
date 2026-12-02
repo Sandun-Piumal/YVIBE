@@ -1563,9 +1563,37 @@ class MainActivity : AppCompatActivity() {
         web.saveState(outState)
     }
 
-    private var pipHeader = View.VISIBLE
-    private var pipNav = View.VISIBLE
     private var inPip = false
+
+    private val PIP_ON_JS = """
+(function () {
+  var v = document.querySelector('video');
+  if (!v) return;
+  window.__yvPipOn = true;
+  if (!window.__yvPipHook) {
+    window.__yvPipHook = true;
+    var op = HTMLMediaElement.prototype.pause;
+    HTMLMediaElement.prototype.pause = function () {
+      if (window.__yvPipOn) {
+        if (this.paused) { var p = this.play(); if (p && p.catch) p.catch(function () {}); }
+        return;
+      }
+      return op.apply(this, arguments);
+    };
+  }
+  try { if (!document.fullscreenElement && v.requestFullscreen) v.requestFullscreen(); } catch (e) {}
+  var p2 = v.play(); if (p2 && p2.catch) p2.catch(function () {});
+})();
+"""
+
+    private val PIP_OFF_JS = """
+(function () {
+  window.__yvPipOn = false;
+  var v = document.querySelector('video');
+  try { if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen(); } catch (e) {}
+  if (v) { v.pause(); setTimeout(function () { var p = v.play(); if (p && p.catch) p.catch(function () {}); }, 20); }
+})();
+"""
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
@@ -1573,6 +1601,17 @@ class MainActivity : AppCompatActivity() {
         val u = web.url ?: return
         if (!u.contains("/watch") || !PlaybackService.playing) return
         try {
+            // WebView only allows fullscreen after a touch, so a tap is sent first
+            val t = android.os.SystemClock.uptimeMillis()
+            val x = web.width / 2f
+            val y = 10f
+            val d = android.view.MotionEvent.obtain(t, t, android.view.MotionEvent.ACTION_DOWN, x, y, 0)
+            web.dispatchTouchEvent(d)
+            val up = android.view.MotionEvent.obtain(t, t + 15, android.view.MotionEvent.ACTION_UP, x, y, 0)
+            web.dispatchTouchEvent(up)
+            d.recycle()
+            up.recycle()
+            web.evaluateJavascript(PIP_ON_JS, null)
             enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build())
         } catch (e: Exception) { }
     }
@@ -1582,15 +1621,12 @@ class MainActivity : AppCompatActivity() {
         inPip = isInPictureInPictureMode
         if (isInPictureInPictureMode) {
             try { drawer.close() } catch (e: Exception) { }
-            pipHeader = header.visibility
-            pipNav = bottomNav.visibility
-            header.visibility = View.GONE
-            bottomNav.visibility = View.GONE
             web.onResume()
             web.evaluateJavascript("window.__yvBg=true;", null)
+            web.evaluateJavascript(PIP_ON_JS, null)
         } else {
-            header.visibility = pipHeader
-            bottomNav.visibility = pipNav
+            web.evaluateJavascript(PIP_OFF_JS, null)
+            web.postDelayed({ hideCustomView() }, 150)
         }
     }
 
