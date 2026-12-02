@@ -4006,6 +4006,48 @@ document.getElementById('app').onclick = function (e) {
     } catch (e) {}
   }, true);
 })();
+
+// ---------- comments: remove the big empty gaps (works from the like button, whatever the tags are called) ----------
+(function () {
+  if (window.__yvCmt) return;
+  window.__yvCmt = true;
+  var LIKE = /^like\b.*comment|like this comment/i;
+  function zero(e) {
+    var st = e.style;
+    st.setProperty('margin-top', '0', 'important');
+    st.setProperty('margin-bottom', '0', 'important');
+    st.setProperty('padding-top', '0', 'important');
+    st.setProperty('padding-bottom', '0', 'important');
+    st.setProperty('min-height', '0', 'important');
+  }
+  function fix() {
+    try {
+      if (location.pathname.indexOf('/watch') !== 0) return;
+      var bs = document.querySelectorAll('button[aria-label]');
+      for (var i = 0; i < bs.length; i++) {
+        var b = bs[i];
+        if (b.__yvC || !LIKE.test(b.getAttribute('aria-label') || '')) continue;
+        b.__yvC = true;
+        var e = b.parentElement, last = null;
+        for (var n = 0; e && e !== document.body && n < 8; e = e.parentElement, n++) {
+          var cnt = e.querySelectorAll('button[aria-label]').length;
+          var likes = 0, all = e.querySelectorAll('button[aria-label]');
+          for (var k = 0; k < all.length; k++) if (LIKE.test(all[k].getAttribute('aria-label') || '')) likes++;
+          if (likes !== 1) break;
+          // leave the comment text alone: stop once this level also holds the author line
+          if (e.querySelector('a[href*="/@"], a[href*="/channel/"], h3')) { last = e; break; }
+          zero(e);
+          last = e;
+        }
+        if (last) {
+          last.style.setProperty('padding-bottom', '10px', 'important');
+          last.style.setProperty('margin-bottom', '0', 'important');
+        }
+      }
+    } catch (x) {}
+  }
+  setInterval(fix, 700);
+})();
 """
     }
 }
