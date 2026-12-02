@@ -29,7 +29,7 @@ import org.json.JSONObject
  * (or {"notifications":[ ... ]}).  Only id and title are required.
  */
 object Notif {
-    const val URL = "https://raw.githubusercontent.com/Sandun-Piumal/Notifications/main/notifications.json"
+    const val URL = "https://raw.githubusercontent.com/Sandun-Piumal/Notifications/main/sinkey_notifications.json"
     const val CHANNEL = "yvibe_news"
     private const val WORK = "yvibe_news_check"
 
