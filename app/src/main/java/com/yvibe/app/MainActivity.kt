@@ -1164,7 +1164,7 @@ class MainActivity : AppCompatActivity() {
         if (now - lastNotifFetch < 120000L) { updateBell(); return }
         lastNotifFetch = now
         Thread {
-            if (Notif.fetch(applicationContext)) Notif.postNew(applicationContext, false)
+            if (Notif.fetch(applicationContext)) Notif.postNew(applicationContext, true)
             runOnUiThread { updateBell() }
         }.start()
     }
