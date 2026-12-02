@@ -13,5 +13,6 @@ class App : Application() {
             else -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
         }
         AppCompatDelegate.setDefaultNightMode(m)
+        Notif.init(this)
     }
 }
