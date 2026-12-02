@@ -2400,6 +2400,23 @@ document.getElementById('app').onclick = function (e) {
             html.yv-dk .yv-oa.on { background: linear-gradient(135deg, #5B21B6, #7C3AED); color: #FFFFFF; }
             html.yv-dk .yv-oa.on svg { stroke: #FFFFFF; }
             .yv-thumb { margin-left: 12px !important; margin-right: 12px !important; width: auto !important; border-radius: 16px !important; overflow: hidden !important; }
+
+            /* ---------- comments panel: tighter rows ---------- */
+            ytm-comment-thread-renderer, ytm-comment-renderer { padding-top: 6px !important; padding-bottom: 4px !important; margin: 0 !important; }
+            ytm-comment-action-buttons-renderer, .comment-action-buttons, ytm-comment-action-buttons-renderer > div {
+              min-height: 0 !important; height: auto !important; margin-top: 0 !important; margin-bottom: 0 !important;
+              padding-top: 0 !important; padding-bottom: 0 !important; }
+            ytm-comment-action-buttons-renderer button, ytm-comment-action-buttons-renderer .yt-spec-button-shape-next {
+              min-height: 32px !important; height: 32px !important; }
+            ytm-comment-replies-renderer, ytm-comment-replies-renderer > *, .comment-replies-header {
+              min-height: 0 !important; margin-top: 0 !important; margin-bottom: 0 !important;
+              padding-top: 0 !important; padding-bottom: 0 !important; }
+            ytm-comment-renderer .comment-content, ytm-comment-renderer .comment-text, .comment-text {
+              margin-bottom: 0 !important; padding-bottom: 0 !important; }
+            ytm-comment-renderer .comment-text, ytm-comment-renderer .comment-content, ytm-comment-renderer .comment-text span {
+              font-size: 14px !important; line-height: 20px !important; }
+            ytm-comment-thread-renderer ytm-expandable-text-renderer, ytm-comment-thread-renderer .expandable-text { margin-bottom: 0 !important; }
+            ytm-comments-entry-point-header-renderer, ytm-engagement-panel-section-list-renderer { --yt-spec-base-background: transparent; }
         """
 
         // PASTE YOUR EXISTING SCRIPT BETWEEN THE QUOTES BELOW
