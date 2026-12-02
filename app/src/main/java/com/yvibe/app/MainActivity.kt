@@ -17,6 +17,8 @@ import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
 import android.os.Handler
 import android.os.Looper
+import android.app.PictureInPictureParams
+import android.util.Rational
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -608,7 +610,7 @@ class MainActivity : AppCompatActivity() {
         fun setGet(): String {
             val ver = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "" } catch (e: Exception) { "" }
             val sp = getSharedPreferences("yvibe", MODE_PRIVATE)
-            return JSONObject().put("bg", pf("bg")).put("mini", pf("mini")).put("hist", pf("hist"))
+            return JSONObject().put("bg", pf("bg")).put("mini", pf("mini")).put("hist", pf("hist")).put("pip", pf("pip"))
                 .put("theme", themeName()).put("ver", ver)
                 .put("acctName", sp.getString("acct_name", "") ?: "")
                 .put("acctEmail", sp.getString("acct_email", "") ?: "")
@@ -983,7 +985,7 @@ class MainActivity : AppCompatActivity() {
             o.put("profile", JSONObject().put("first", Profile.first(applicationContext)).put("last", Profile.last(applicationContext))
                 .put("photo", Profile.photoB64(applicationContext)))
             o.put("prefs", JSONObject()
-                .put("s_bg", pf("bg")).put("s_mini", pf("mini")).put("s_hist", pf("hist"))
+                .put("s_bg", pf("bg")).put("s_mini", pf("mini")).put("s_hist", pf("hist")).put("s_pip", pf("pip"))
                 .put("theme", sp.getString("theme", "system") ?: "system"))
             val name = "yvibe_backup_" + java.text.SimpleDateFormat("yyyyMMdd_HHmm", java.util.Locale.US).format(java.util.Date()) + ".json"
             val bytes = o.toString(1).toByteArray(Charsets.UTF_8)
@@ -1029,7 +1031,7 @@ class MainActivity : AppCompatActivity() {
             val p = o.optJSONObject("prefs")
             if (restoreReplace && p != null) {
                 val e = getSharedPreferences("yvibe", MODE_PRIVATE).edit()
-                for (k in listOf("s_bg", "s_mini", "s_hist")) if (p.has(k)) e.putBoolean(k, p.optBoolean(k))
+                for (k in listOf("s_bg", "s_mini", "s_hist", "s_pip")) if (p.has(k)) e.putBoolean(k, p.optBoolean(k))
                 if (p.has("theme")) e.putString("theme", p.optString("theme", "system"))
                 e.commit()
             }
@@ -1561,6 +1563,39 @@ class MainActivity : AppCompatActivity() {
         web.saveState(outState)
     }
 
+    private var pipHeader = View.VISIBLE
+    private var pipNav = View.VISIBLE
+    private var inPip = false
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (Build.VERSION.SDK_INT < 26 || !pf("pip") || miniWeb != null) return
+        val u = web.url ?: return
+        if (!u.contains("/watch") || !PlaybackService.playing) return
+        try {
+            enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build())
+        } catch (e: Exception) { }
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        inPip = isInPictureInPictureMode
+        if (isInPictureInPictureMode) {
+            try { drawer.close() } catch (e: Exception) { }
+            pipHeader = header.visibility
+            pipNav = bottomNav.visibility
+            header.visibility = View.GONE
+            bottomNav.visibility = View.GONE
+            web.onResume()
+            web.evaluateJavascript("window.__yvBg=true;", null)
+            web.evaluateJavascript(MINI_ON_JS, null)
+        } else {
+            web.evaluateJavascript("if(window.__yvMini)window.__yvMini(false);", null)
+            header.visibility = pipHeader
+            bottomNav.visibility = pipNav
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         if (::web.isInitialized) web.evaluateJavascript("window.__yvBg=false;", null)
@@ -1575,6 +1610,11 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
+        if (inPip && Build.VERSION.SDK_INT >= 26 && isInPictureInPictureMode) {
+            web.evaluateJavascript("(function(){var v=document.querySelector('video');if(v)v.pause();})();", null)
+            PlaybackService.stop(applicationContext)
+            return
+        }
         if (pf("bg")) {
             web.evaluateJavascript("window.__yvBg=true;", null)
             // keep the page (and its video) running while the app is in the background
@@ -2094,6 +2134,7 @@ document.getElementById('app').innerHTML =
   sec('Playback') + '<div class="card">' +
     toggle('bg', 'play', 'Background play', 'Keep playing when you leave the app or turn the screen off') +
     toggle('mini', 'mini', 'Mini player', 'Going back from a playing video keeps it in a small window') +
+    toggle('pip', 'mini', 'Picture-in-picture', 'Pressing Home while a video plays shows it in a floating window') +
   '</div>' +
   sec('Downloads') + '<div class="card">' +
     act('downloads', 'dl', 'Downloaded files', 'Videos: Movies/YVIBE · Audio: Music/YVIBE · Images: Pictures/YVIBE') +
