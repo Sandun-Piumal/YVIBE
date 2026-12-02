@@ -84,9 +84,13 @@ object Notif {
             con.disconnect()
             val t = txt.trim()
             val arr = if (t.startsWith("[")) JSONArray(t) else JSONObject(t).optJSONArray("notifications") ?: JSONArray()
-            sp(c).edit().putString("cache", arr.toString()).putLong("last", System.currentTimeMillis()).apply()
+            sp(c).edit().putString("cache", arr.toString()).putLong("last", System.currentTimeMillis())
+                .putString("err", "").putInt("n", arr.length()).apply()
             true
-        } catch (e: Exception) { false }
+        } catch (e: Exception) {
+            sp(c).edit().putString("err", e.javaClass.simpleName + ": " + (e.message ?: "")).apply()
+            false
+        }
     }
 
     /** notifications the person may see: newer than the install, not expired. Newest first. */
@@ -138,6 +142,19 @@ object Notif {
         for (o in visible(c)) r.add(o.optString("id"))
         save(c, "read", r)
         try { NotificationManagerCompat.from(c).cancelAll() } catch (e: Exception) { }
+    }
+
+    /** one line telling what happened on the last check (shown at the bottom of the page) */
+    fun status(c: Context): String {
+        val last = sp(c).getLong("last", 0L)
+        val err = sp(c).getString("err", "") ?: ""
+        val perm = Build.VERSION.SDK_INT < 33 ||
+            c.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        val nm = NotificationManagerCompat.from(c).areNotificationsEnabled()
+        return (if (err.isNotBlank()) "Error: " + err else if (last == 0L) "Not checked yet"
+            else "Checked " + java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date(last)) +
+                " - file has " + sp(c).getInt("n", 0) + ", visible " + visible(c).size) +
+            " - notifications " + (if (perm && nm) "allowed" else "BLOCKED")
     }
 
     /** the JSON the notifications page shows */
