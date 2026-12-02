@@ -870,6 +870,9 @@ class MainActivity : AppCompatActivity() {
         fun notifList(): String = Notif.listJson(applicationContext)
 
         @JavascriptInterface
+        fun notifStatus(): String = Notif.status(applicationContext)
+
+        @JavascriptInterface
         fun notifFetch() {
             Thread {
                 if (Notif.fetch(applicationContext)) Notif.postNew(applicationContext, false)
@@ -1949,6 +1952,7 @@ html.dk .clear{color:#B79BFF}
   <button class="tab" id="t-downloads">Downloads</button>
 </div>
 <div id="list"></div>
+<div class="st" id="st"></div>
 <script>
 var DEF = 'saved';
 var KINDS = ['saved', 'liked', 'later', 'playlists', 'history', 'downloads', 'subs'];
@@ -2160,6 +2164,7 @@ body{padding:14px 14px 130px}
 .im{width:100%;max-height:190px;object-fit:cover;border-radius:12px;margin-top:10px;display:block}
 .tm{font-size:12px;color:#6B6890;margin-top:8px}
 .go{display:inline-block;margin-top:8px;font-size:12.5px;font-weight:700;color:#7C3AED}
+.st{margin:18px 6px 0;font-size:11px;color:#8A86A8;text-align:center;word-wrap:break-word}
 .empty{text-align:center;color:#6B6890;margin-top:90px;font-size:15px;line-height:1.6;padding:0 20px}
 .empty b{display:block;color:#1E1B3A;font-size:19px;margin-bottom:6px}
 html.dk,html.dk body{background:#15121F;color:#F1ECFF}
@@ -2187,6 +2192,7 @@ function ago(ms) {
 }
 var BELL = '<svg viewBox="0 0 24 24"><path d="M6 17V11a6 6 0 0 1 12 0v6l2 2H4z M10 21h4"/></svg>';
 function load() {
+  try { document.getElementById('st').textContent = YV.notifStatus(); } catch (e) {}
   var items = [];
   try { items = JSON.parse(YV.notifList()); } catch (e) {}
   var box = document.getElementById('list');
