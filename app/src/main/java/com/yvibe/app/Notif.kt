@@ -98,7 +98,7 @@ object Notif {
     fun visible(c: Context): List<JSONObject> {
         val install = sp(c).getLong("install", 0L)
         val now = System.currentTimeMillis()
-        val out = ArrayList<Pair<Long, JSONObject>>()
+        val out = ArrayList<Triple<Long, Int, JSONObject>>()
         val arr = try { JSONArray(sp(c).getString("cache", "[]")) } catch (e: Exception) { JSONArray() }
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
@@ -110,10 +110,11 @@ object Notif {
             if (ms > now + 60000L) continue          // dated in the future: not yet
             val ex = parse(o.optString("expires"))
             if (ex != null && (if (ex.second) ex.first + 86400000L else ex.first) < now) continue
-            out.add(Pair(ms, o))
+            out.add(Triple(ms, i, o))
         }
-        out.sortByDescending { it.first }
-        return out.map { it.second.put("ms", it.first) }
+        // newest first; items with the same date: the one lower in the file is newer
+        out.sortWith(compareByDescending<Triple<Long, Int, JSONObject>> { it.first }.thenByDescending { it.second })
+        return out.map { it.third.put("ms", it.first) }
     }
 
     private fun set(c: Context, key: String): MutableSet<String> {
