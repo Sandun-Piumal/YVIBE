@@ -193,7 +193,8 @@ class Drawer(
         follow.text = "Follow us"
         follow.setTextColor(0xCCFFFFFF.toInt())
         follow.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-        fc.addView(follow)
+        follow.gravity = Gravity.CENTER
+        fc.addView(follow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         val icons = LinearLayout(ctx)
         icons.orientation = LinearLayout.HORIZONTAL
@@ -206,7 +207,7 @@ class Drawer(
         fc.addView(icons, ilp)
 
         val dev = TextView(ctx)
-        dev.text = "Developed by Sandun (spmods)"
+        dev.text = "Developed by Sandun (SPMods)"
         dev.setTextColor(Color.WHITE)
         dev.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
         dev.setTypeface(null, Typeface.BOLD)
