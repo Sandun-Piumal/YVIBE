@@ -1588,9 +1588,7 @@ class MainActivity : AppCompatActivity() {
             bottomNav.visibility = View.GONE
             web.onResume()
             web.evaluateJavascript("window.__yvBg=true;", null)
-            web.evaluateJavascript(MINI_ON_JS, null)
         } else {
-            web.evaluateJavascript("if(window.__yvMini)window.__yvMini(false);", null)
             header.visibility = pipHeader
             bottomNav.visibility = pipNav
         }
