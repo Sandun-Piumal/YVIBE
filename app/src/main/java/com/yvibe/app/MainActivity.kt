@@ -2192,7 +2192,8 @@ function ago(ms) {
 }
 var BELL = '<svg viewBox="0 0 24 24"><path d="M6 17V11a6 6 0 0 1 12 0v6l2 2H4z M10 21h4"/></svg>';
 function load() {
-  try { document.getElementById('st').textContent = YV.notifStatus(); } catch (e) {}
+  var stEl = document.getElementById('st');
+  try { stEl.textContent = '[v5] ' + YV.notifStatus(); } catch (e) { stEl.textContent = '[v5] status error: ' + e; }
   var items = [];
   try { items = JSON.parse(YV.notifList()); } catch (e) {}
   var box = document.getElementById('list');
