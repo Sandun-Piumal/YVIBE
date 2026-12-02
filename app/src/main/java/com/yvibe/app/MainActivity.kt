@@ -2210,11 +2210,18 @@ function load() {
     return;
   }
   items.forEach(function (it) {
+   try {
     var c = document.createElement('div');
     c.className = 'card' + (it.read ? ' rd' : '');
     var ic = document.createElement('div');
     ic.className = 'ic';
-    ic.innerHTML = BELL;
+    var NS = 'http://www.w3.org/2000/svg';
+    var sv = document.createElementNS(NS, 'svg');
+    sv.setAttribute('viewBox', '0 0 24 24');
+    var pt = document.createElementNS(NS, 'path');
+    pt.setAttribute('d', 'M6 17V11a6 6 0 0 1 12 0v6l2 2H4z M10 21h4');
+    sv.appendChild(pt);
+    ic.appendChild(sv);
     if (!it.read) { var d = document.createElement('span'); d.className = 'dot'; ic.appendChild(d); }
     var tx = document.createElement('div');
     tx.className = 'tx';
@@ -2227,6 +2234,12 @@ function load() {
     c.appendChild(tx);
     c.addEventListener('click', function () { YV.notifOpen(String(it.id), it.url || ''); it.read = true; if (!it.url) load(); });
     box.appendChild(c);
+   } catch (e) {
+    var er = document.createElement('div');
+    er.className = 'st';
+    er.textContent = 'item error: ' + e;
+    box.appendChild(er);
+   }
   });
 }
 document.getElementById('all').addEventListener('click', function () { YV.notifAll(); load(); });
