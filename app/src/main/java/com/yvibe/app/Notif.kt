@@ -82,7 +82,8 @@ object Notif {
             con.setRequestProperty("Cache-Control", "no-cache")
             val txt = con.inputStream.bufferedReader().readText()
             con.disconnect()
-            val t = txt.trim()
+            // forgiving: a missing comma between two items is added, a BOM is dropped
+            val t = txt.trim().trimStart('\uFEFF').replace(Regex("\\}\\s*\\{"), "},{")
             val arr = if (t.startsWith("[")) JSONArray(t) else JSONObject(t).optJSONArray("notifications") ?: JSONArray()
             sp(c).edit().putString("cache", arr.toString()).putLong("last", System.currentTimeMillis())
                 .putString("err", "").putInt("n", arr.length()).apply()
