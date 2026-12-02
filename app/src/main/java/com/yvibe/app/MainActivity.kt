@@ -190,6 +190,8 @@ class MainActivity : AppCompatActivity() {
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 11)
         }
+        updateBell()
+        handleNotifIntent(intent)
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -300,8 +302,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.menuBtn).setOnClickListener { drawer.open() }
 
         findViewById<View>(R.id.bellBtn).setOnClickListener {
-            findViewById<View>(R.id.bellDot).visibility = View.GONE   // the red dot is cosmetic
-            web.loadUrl("$BASE/feed/notifications")
+            web.loadUrl(NOTIF_URL)
         }
 
         findViewById<View>(R.id.searchBtn).setOnClickListener { openSearch() }
@@ -551,6 +552,7 @@ class MainActivity : AppCompatActivity() {
     private fun tabForUrl(url: String): Int {
         val path = Uri.parse(url).path ?: "/"
         return when {
+            url.contains("yvibe.local/notifications") -> -1
             url.contains("yvibe.local/library") -> 2
             url.contains("yvibe.local/settings") || url.contains("yvibe.local/account") -> 3
             path.startsWith("/shorts") -> 1
@@ -865,6 +867,35 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun notifList(): String = Notif.listJson(applicationContext)
+
+        @JavascriptInterface
+        fun notifFetch() {
+            Thread {
+                if (Notif.fetch(applicationContext)) Notif.postNew(applicationContext, false)
+                runOnUiThread {
+                    updateBell()
+                    if ((web.url ?: "").contains("yvibe.local/notifications")) web.evaluateJavascript("if(window.load)load()", null)
+                }
+            }.start()
+        }
+
+        @JavascriptInterface
+        fun notifAll() {
+            Notif.markAllRead(applicationContext)
+            runOnUiThread { updateBell() }
+        }
+
+        @JavascriptInterface
+        fun notifOpen(id: String, url: String) {
+            Notif.markRead(applicationContext, id)
+            runOnUiThread {
+                updateBell()
+                openNotifLink(url)
+            }
+        }
+
+        @JavascriptInterface
         fun itemMenu(id: String, title: String, channel: String, isShort: Boolean) {
             runOnUiThread { showItemMenu(id, title, channel, isShort) }
         }
@@ -1119,6 +1150,56 @@ class MainActivity : AppCompatActivity() {
         })
         sheet.setRows(rows)
         sheet.show()
+    }
+
+    private fun updateBell() {
+        val n = Notif.unread(applicationContext)
+        findViewById<View>(R.id.bellDot).visibility = if (n > 0) View.VISIBLE else View.GONE
+    }
+
+    private var lastNotifFetch = 0L
+
+    private fun refreshNotifs() {
+        val now = System.currentTimeMillis()
+        if (now - lastNotifFetch < 120000L) { updateBell(); return }
+        lastNotifFetch = now
+        Thread {
+            if (Notif.fetch(applicationContext)) Notif.postNew(applicationContext, false)
+            runOnUiThread { updateBell() }
+        }.start()
+    }
+
+    private fun openNotifLink(url: String) {
+        if (url.isBlank()) return
+        val u = try { Uri.parse(url) } catch (e: Exception) { return }
+        val h = u.host ?: return
+        when {
+            h == "youtu.be" -> {
+                closeMini(false)
+                web.loadUrl("https://m.youtube.com/watch?v=" + (u.lastPathSegment ?: ""))
+            }
+            h.endsWith("youtube.com") -> { closeMini(false); web.loadUrl(url.replace("://www.youtube.com", "://m.youtube.com")) }
+            else -> try { startActivity(Intent(Intent.ACTION_VIEW, u)) } catch (e: Exception) { }
+        }
+    }
+
+    private fun handleNotifIntent(i: Intent?) {
+        if (i == null || !i.hasExtra("open_notif")) return
+        val id = i.getStringExtra("open_notif") ?: ""
+        val url = i.getStringExtra("open_url") ?: ""
+        i.removeExtra("open_notif")
+        i.removeExtra("open_url")
+        Notif.markRead(applicationContext, id)
+        updateBell()
+        web.postDelayed({
+            if (url.isNotBlank()) openNotifLink(url) else web.loadUrl(NOTIF_URL)
+        }, 700)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleNotifIntent(intent)
     }
 
     private fun showItemMenu(id: String, titleIn: String, channel: String, isShort: Boolean) {
@@ -1472,6 +1553,11 @@ class MainActivity : AppCompatActivity() {
                         "text/html", "utf-8", ByteArrayInputStream(page(WELCOME_HTML).toByteArray(Charsets.UTF_8))
                     )
                 }
+                if (u.startsWith(NOTIF_URL)) {
+                    return WebResourceResponse(
+                        "text/html", "utf-8", ByteArrayInputStream(page(NOTIF_HTML).toByteArray(Charsets.UTF_8))
+                    )
+                }
                 if (u.startsWith(SETTINGS_URL)) {
                     return WebResourceResponse(
                         "text/html", "utf-8", ByteArrayInputStream(page(SETTINGS_HTML).toByteArray(Charsets.UTF_8))
@@ -1657,6 +1743,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        refreshNotifs()
         if (::web.isInitialized) web.evaluateJavascript("window.__yvBg=false;", null)
         miniWeb?.evaluateJavascript("window.__yvBg=false;", null)
     }
@@ -2049,6 +2136,100 @@ render();
 """
 
 
+        const val NOTIF_HTML = """
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:#F4F0FF;font-family:Roboto,system-ui,sans-serif;color:#1E1B3A}
+body{padding:14px 14px 130px}
+.bar{display:flex;align-items:center;justify-content:space-between;margin:2px 4px 12px}
+.hd{font-size:20px;font-weight:700}
+.all{color:#7C3AED;font-weight:700;font-size:13px;border:0;background:none;font-family:inherit;padding:6px 4px}
+.card{display:flex;gap:12px;background:#fff;border-radius:18px;padding:12px;margin-bottom:12px;box-shadow:0 4px 14px rgba(124,58,237,.10)}
+.ic{flex:0 0 44px;height:44px;border-radius:14px;background:#EDE5FF;display:flex;align-items:center;justify-content:center;position:relative}
+.ic svg{width:22px;height:22px;stroke:#7C3AED;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.dot{position:absolute;top:-3px;right:-3px;width:11px;height:11px;border-radius:50%;background:#E5362B;border:2px solid #fff}
+.tx{flex:1;min-width:0}
+.ti{font-size:15px;line-height:1.3;font-weight:600}
+.card.rd .ti{font-weight:500}
+.bd{font-size:13.5px;line-height:1.45;color:#4B4870;margin-top:4px;white-space:pre-wrap;word-wrap:break-word}
+.im{width:100%;max-height:190px;object-fit:cover;border-radius:12px;margin-top:10px;display:block}
+.tm{font-size:12px;color:#6B6890;margin-top:8px}
+.go{display:inline-block;margin-top:8px;font-size:12.5px;font-weight:700;color:#7C3AED}
+.empty{text-align:center;color:#6B6890;margin-top:90px;font-size:15px;line-height:1.6;padding:0 20px}
+.empty b{display:block;color:#1E1B3A;font-size:19px;margin-bottom:6px}
+html.dk,html.dk body{background:#15121F;color:#F1ECFF}
+html.dk .card{background:#201B30;box-shadow:none}
+html.dk .ic{background:#2D2542}
+html.dk .dot{border-color:#201B30}
+html.dk .bd{color:#C9C5E4}
+html.dk .tm,html.dk .empty{color:#A9A5C9}
+html.dk .empty b{color:#F1ECFF}
+html.dk .all,html.dk .go{color:#B79BFF}
+</style>
+</head>
+<body>
+<div class="bar"><div class="hd">Notifications</div><button class="all" id="all">Mark all read</button></div>
+<div id="list"></div>
+<script>
+function ago(ms) {
+  var s = Math.max(0, (Date.now() - ms) / 1000);
+  if (s < 90) return 'Just now';
+  if (s < 3600) return Math.round(s / 60) + ' min ago';
+  if (s < 86400) return Math.round(s / 3600) + ' h ago';
+  var d = Math.round(s / 86400);
+  if (d < 30) return d + (d === 1 ? ' day ago' : ' days ago');
+  return new Date(ms).toLocaleDateString();
+}
+var BELL = '<svg viewBox="0 0 24 24"><path d="M6 17V11a6 6 0 0 1 12 0v6l2 2H4z M10 21h4"/></svg>';
+function load() {
+  var items = [];
+  try { items = JSON.parse(YV.notifList()); } catch (e) {}
+  var box = document.getElementById('list');
+  while (box.firstChild) box.removeChild(box.firstChild);
+  document.getElementById('all').style.display = items.some(function (x) { return !x.read; }) ? '' : 'none';
+  if (!items.length) {
+    var em = document.createElement('div');
+    em.className = 'empty';
+    var b = document.createElement('b');
+    b.textContent = 'No notifications yet';
+    em.appendChild(b);
+    em.appendChild(document.createTextNode('News and updates from YVIBE will show up here.'));
+    box.appendChild(em);
+    return;
+  }
+  items.forEach(function (it) {
+    var c = document.createElement('div');
+    c.className = 'card' + (it.read ? ' rd' : '');
+    var ic = document.createElement('div');
+    ic.className = 'ic';
+    ic.innerHTML = BELL;
+    if (!it.read) { var d = document.createElement('span'); d.className = 'dot'; ic.appendChild(d); }
+    var tx = document.createElement('div');
+    tx.className = 'tx';
+    var t = document.createElement('div'); t.className = 'ti'; t.textContent = it.title; tx.appendChild(t);
+    if (it.body) { var bd = document.createElement('div'); bd.className = 'bd'; bd.textContent = it.body; tx.appendChild(bd); }
+    if (it.image) { var im = document.createElement('img'); im.className = 'im'; im.src = it.image; tx.appendChild(im); }
+    var tm = document.createElement('div'); tm.className = 'tm'; tm.textContent = ago(it.ms); tx.appendChild(tm);
+    if (it.url) { var g = document.createElement('div'); g.className = 'go'; g.textContent = 'Open'; tx.appendChild(g); }
+    c.appendChild(ic);
+    c.appendChild(tx);
+    c.addEventListener('click', function () { YV.notifOpen(String(it.id), it.url || ''); it.read = true; if (!it.url) load(); });
+    box.appendChild(c);
+  });
+}
+document.getElementById('all').addEventListener('click', function () { YV.notifAll(); load(); });
+load();
+YV.notifFetch();
+</script>
+</body>
+</html>
+"""
+
         const val SETTINGS_HTML = """
 <!doctype html>
 <html lang="en">
@@ -2257,6 +2438,7 @@ document.getElementById('app').onclick = function (e) {
         const val LIB_URL = "https://yvibe.local/library"
         const val ACCOUNT_URL = "https://yvibe.local/account"   // this phone: liked, watch later, subscriptions
         const val SETTINGS_URL = "https://yvibe.local/settings"
+        const val NOTIF_URL = "https://yvibe.local/notifications"
         const val START_URL = "https://yvibe.local/welcome"   // served from WELCOME_HTML below, no extra file
 
         // Requests containing any of these are dropped (ad servers / ad tracking)
