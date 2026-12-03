@@ -157,6 +157,13 @@ class MainActivity : AppCompatActivity() {
         }
 
         web.setBackgroundColor(Color.TRANSPARENT)
+        // make sure the page can take the keyboard (Google sign-in fields, comment box ...)
+        web.isFocusable = true
+        web.isFocusableInTouchMode = true
+        web.setOnTouchListener { v, e ->
+            if (e.action == android.view.MotionEvent.ACTION_DOWN && !v.hasFocus()) v.requestFocus()
+            false
+        }
 
         val wc = findViewById<FrameLayout>(R.id.webContainer)
         skel = SkeletonView(this)
@@ -991,6 +998,7 @@ class MainActivity : AppCompatActivity() {
                 // counted as done once the page shows a signed-in account
                 googleGraceUntil = System.currentTimeMillis() + 180000
                 web.loadUrl("https://m.youtube.com/feed/library")
+                web.postDelayed({ web.requestFocus() }, 400)
             }
             override fun restore() { showRestoreSheet() }
         })
