@@ -54,6 +54,7 @@ class Drawer(
     private val nameTv = TextView(ctx)
     private val mailTv = TextView(ctx)
     private val acctBox = LinearLayout(ctx)
+    private val tagTv = TextView(ctx)
     private var photoUrl = ""
     private val ui = Handler(Looper.getMainLooper())
 
@@ -113,50 +114,79 @@ class Drawer(
         panel.elevation = dp(16).toFloat()
         panel.isClickable = true
 
-        // ---- header: logo + account ----
+        // ---- header: logo + account card ----
         val head = LinearLayout(ctx)
         head.orientation = LinearLayout.VERTICAL
-        head.setBackgroundResource(R.drawable.bg_header)
-        head.setPadding(dp(20), topInset() + dp(18), dp(20), dp(18))
+        head.background = android.graphics.drawable.LayerDrawable(arrayOf(drw(R.drawable.bg_header), Deco()))
+        head.setPadding(dp(18), topInset() + dp(16), dp(18), dp(20))
 
         val plate = FrameLayout(ctx)
         val pb = GradientDrawable()
         pb.setColor(0xFFF4F0FF.toInt())
         pb.cornerRadius = dp(16).toFloat()
         plate.background = pb
+        plate.elevation = dp(4).toFloat()
         plate.setPadding(dp(14), dp(8), dp(14), dp(8))
         val logo = ImageView(ctx)
         logo.setImageResource(R.drawable.yvibe_logo)
         logo.adjustViewBounds = true
-        plate.addView(logo, FrameLayout.LayoutParams(dp(132), ViewGroup.LayoutParams.WRAP_CONTENT))
+        plate.addView(logo, FrameLayout.LayoutParams(dp(124), ViewGroup.LayoutParams.WRAP_CONTENT))
         head.addView(plate, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
+        tagTv.text = "Your YouTube, your way"
+        tagTv.setTextColor(0xCCFFFFFF.toInt())
+        tagTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        val tlp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        tlp.topMargin = dp(14)
+        tlp.leftMargin = dp(4)
+        head.addView(tagTv, tlp)
+
+        // account card: frosted, rounded, taps through to Settings
         acctBox.orientation = LinearLayout.HORIZONTAL
         acctBox.gravity = Gravity.CENTER_VERTICAL
         acctBox.visibility = View.GONE
+        val cardBg = GradientDrawable()
+        cardBg.cornerRadius = dp(20).toFloat()
+        cardBg.setColor(0x26FFFFFF)
+        cardBg.setStroke(dp(1), 0x40FFFFFF)
+        acctBox.background = cardBg
+        acctBox.setPadding(dp(12), dp(12), dp(14), dp(12))
+        acctBox.setOnClickListener { close(); go("settings") }
+
         avatar.scaleType = ImageView.ScaleType.CENTER_CROP
         avatar.clipToOutline = true
         avatar.outlineProvider = object : android.view.ViewOutlineProvider() {
             override fun getOutline(v: View, o: android.graphics.Outline) { o.setOval(0, 0, v.width, v.height) }
         }
-        acctBox.addView(avatar, LinearLayout.LayoutParams(dp(44), dp(44)))
+        val ring = FrameLayout(ctx)
+        val ringBg = GradientDrawable()
+        ringBg.shape = GradientDrawable.OVAL
+        ringBg.setColor(Color.WHITE)
+        ring.background = ringBg
+        ring.elevation = dp(3).toFloat()
+        ring.setPadding(dp(2), dp(2), dp(2), dp(2))
+        ring.addView(avatar, FrameLayout.LayoutParams(dp(52), dp(52)))
+        acctBox.addView(ring, LinearLayout.LayoutParams(dp(56), dp(56)))
+
         val col2 = LinearLayout(ctx)
         col2.orientation = LinearLayout.VERTICAL
-        col2.setPadding(dp(12), 0, 0, 0)
+        col2.setPadding(dp(14), 0, 0, 0)
         nameTv.setTextColor(Color.WHITE)
-        nameTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+        nameTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f)
         nameTv.setTypeface(null, Typeface.BOLD)
         nameTv.maxLines = 1
         nameTv.ellipsize = TextUtils.TruncateAt.END
-        mailTv.setTextColor(0xCCFFFFFF.toInt())
-        mailTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        mailTv.setTextColor(0xD9FFFFFF.toInt())
+        mailTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
         mailTv.maxLines = 1
         mailTv.ellipsize = TextUtils.TruncateAt.END
         col2.addView(nameTv)
-        col2.addView(mailTv)
+        val mlp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        mlp.topMargin = dp(2)
+        col2.addView(mailTv, mlp)
         acctBox.addView(col2, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         val alp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        alp.topMargin = dp(16)
+        alp.topMargin = dp(18)
         head.addView(acctBox, alp)
         panel.addView(head, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
@@ -274,6 +304,25 @@ class Drawer(
     }
 
     // ---------- account ----------
+    /** soft translucent circles behind the header */
+    private inner class Deco : android.graphics.drawable.Drawable() {
+        private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        override fun draw(c: Canvas) {
+            val w = bounds.width().toFloat()
+            val h = bounds.height().toFloat()
+            p.color = 0x1FFFFFFF
+            c.drawCircle(w * 0.94f, h * 0.10f, dp(84).toFloat(), p)
+            p.color = 0x14FFFFFF
+            c.drawCircle(w * 0.80f, h * 0.98f, dp(60).toFloat(), p)
+            p.color = 0x10FFFFFF
+            c.drawCircle(w * 0.04f, h * 0.55f, dp(38).toFloat(), p)
+        }
+        override fun setAlpha(alpha: Int) {}
+        override fun setColorFilter(cf: ColorFilter?) {}
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+    }
+
     fun refreshAccount() {
         Acct.sync(ctx)
         val sp = ctx.getSharedPreferences("yvibe", Context.MODE_PRIVATE)
@@ -283,31 +332,33 @@ class Drawer(
         if (email.isBlank() && name.isBlank()) {
             if (Profile.has(ctx)) {
                 // no Google account: show the local profile
+                tagTv.visibility = View.GONE
                 acctBox.visibility = View.VISIBLE
                 nameTv.text = Profile.full(ctx)
                 mailTv.text = "Local profile"
-                mailTv.visibility = View.VISIBLE
                 photoUrl = "local"
                 val pic = Profile.photo(ctx)
                 if (pic != null) avatar.setImageBitmap(pic) else avatar.setImageDrawable(initial(Profile.full(ctx)))
                 return
             }
             acctBox.visibility = View.GONE
+            tagTv.visibility = View.VISIBLE
             photoUrl = ""
             return
         }
+        tagTv.visibility = View.GONE
         acctBox.visibility = View.VISIBLE
         nameTv.text = name.ifBlank { email.substringBefore('@') }
-        mailTv.text = email
-        mailTv.visibility = if (email.isBlank()) View.GONE else View.VISIBLE
-        if (photo != photoUrl) {
-            photoUrl = photo
+        mailTv.text = if (email.isBlank()) "Signed in with Google" else email
+        val key = nameTv.text.toString() + "|" + photo
+        if (key != photoUrl) {
+            photoUrl = key
             avatar.setImageDrawable(initial(nameTv.text.toString()))
             if (photo.isNotBlank()) {
                 Thread {
                     try {
                         val bmp = BitmapFactory.decodeStream(URL(photo).openStream())
-                        if (bmp != null) ui.post { if (photo == photoUrl) avatar.setImageBitmap(bmp) }
+                        if (bmp != null) ui.post { if (key == photoUrl) avatar.setImageBitmap(bmp) }
                     } catch (e: Exception) {
                     }
                 }.start()
@@ -319,16 +370,16 @@ class Drawer(
         val g = GradientDrawable()
         g.shape = GradientDrawable.OVAL
         g.setColor(0x44FFFFFF)
-        val bmp = Bitmap.createBitmap(dp(44), dp(44), Bitmap.Config.ARGB_8888)
+        val bmp = Bitmap.createBitmap(dp(52), dp(52), Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         val pa = Paint(Paint.ANTI_ALIAS_FLAG)
-        pa.color = 0x55FFFFFF
+        pa.color = 0xFF7C3AED.toInt()
         c.drawCircle(bmp.width / 2f, bmp.height / 2f, bmp.width / 2f, pa)
         pa.color = Color.WHITE
-        pa.textSize = dp(20).toFloat()
+        pa.textSize = dp(23).toFloat()
         pa.textAlign = Paint.Align.CENTER
         pa.typeface = Typeface.DEFAULT_BOLD
-        c.drawText(n.take(1).uppercase(), bmp.width / 2f, bmp.height / 2f + dp(7), pa)
+        c.drawText(n.take(1).uppercase(), bmp.width / 2f, bmp.height / 2f + dp(8), pa)
         return android.graphics.drawable.BitmapDrawable(ctx.resources, bmp)
     }
 
