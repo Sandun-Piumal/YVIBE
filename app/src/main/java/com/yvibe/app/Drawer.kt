@@ -275,6 +275,7 @@ class Drawer(
 
     // ---------- account ----------
     fun refreshAccount() {
+        Acct.sync(ctx)
         val sp = ctx.getSharedPreferences("yvibe", Context.MODE_PRIVATE)
         val email = sp.getString("acct_email", "") ?: ""
         val name = sp.getString("acct_name", "") ?: ""
