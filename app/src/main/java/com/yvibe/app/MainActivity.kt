@@ -618,6 +618,7 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun setGet(): String {
             val ver = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "" } catch (e: Exception) { "" }
+            Acct.sync(applicationContext)
             val sp = getSharedPreferences("yvibe", MODE_PRIVATE)
             return JSONObject().put("bg", pf("bg")).put("mini", pf("mini")).put("hist", pf("hist")).put("pip", pf("pip"))
                 .put("theme", themeName()).put("ver", ver)
@@ -1554,6 +1555,10 @@ class MainActivity : AppCompatActivity() {
                     skelH.postDelayed(skelHide, 3500)
                 }
                 if (url.startsWith("http") && !url.contains("yvibe.local")) injectUi(view)   // not on our own welcome page
+                if (view === web && url.contains("youtube.com")) {
+                    Acct.sync(applicationContext)
+                    if (::drawer.isInitialized) drawer.refreshAccount()
+                }
                 if (view === web && (url.contains("youtube.com") || url == START_URL)) view.postDelayed({ checkOnboard() }, 3500)
             }
 
@@ -1597,6 +1602,11 @@ class MainActivity : AppCompatActivity() {
                 val host = request.url.host ?: return false
                 val internal = host == "yvibe.local" || host.endsWith("youtube.com") || host.endsWith("google.com") ||
                     host.endsWith("gstatic.com") || host.endsWith("googlevideo.com")
+                if (internal && request.isForMainFrame && host.endsWith("youtube.com")) {
+                    val u = request.url.toString()
+                    val fixed = YvWebView.withHl(u)
+                    if (fixed != u) { view.loadUrl(fixed); return true }
+                }
                 if (internal) return false
                 startActivity(Intent(Intent.ACTION_VIEW, request.url))
                 return true
@@ -4032,34 +4042,51 @@ document.getElementById('app').onclick = function (e) {
     if (x.runs && x.runs.length) return x.runs.map(function (r) { return r.text; }).join('');
     return '';
   }
+  function sapHash() {
+    var m = /(?:^|;\s*)(?:__Secure-3PAPISID|SAPISID)=([^;]+)/.exec(document.cookie);
+    if (!m || !window.crypto || !crypto.subtle) return Promise.resolve(null);
+    var ts = Math.floor(Date.now() / 1000);
+    var data = new TextEncoder().encode(ts + ' ' + m[1] + ' ' + location.origin);
+    return crypto.subtle.digest('SHA-1', data).then(function (buf) {
+      var hex = Array.prototype.map.call(new Uint8Array(buf), function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+      return 'SAPISIDHASH ' + ts + '_' + hex;
+    });
+  }
+  function retrySoon() { last = Date.now() - 19 * 60 * 1000; }
   function sync() {
     try {
       if (!window.ytcfg || !ytcfg.get) return;
       var li = ytcfg.get('LOGGED_IN');
       if (li === false) { YV.account('', '', ''); return; }
-      if (!li) return;
       var key = ytcfg.get('INNERTUBE_API_KEY');
       var ctx = ytcfg.get('INNERTUBE_CONTEXT');
-      if (!key || !ctx) return;
-      fetch('/youtubei/v1/account/account_menu?key=' + key, {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ context: ctx })
+      if (!key || !ctx) { retrySoon(); return; }
+      sapHash().then(function (auth) {
+        var h = { 'content-type': 'application/json', 'x-goog-authuser': '0', 'x-origin': location.origin };
+        if (auth) h['authorization'] = auth;
+        var cn = ytcfg.get('INNERTUBE_CONTEXT_CLIENT_NAME'), cv = ytcfg.get('INNERTUBE_CONTEXT_CLIENT_VERSION');
+        if (cn) h['x-youtube-client-name'] = String(cn);
+        if (cv) h['x-youtube-client-version'] = String(cv);
+        return fetch('/youtubei/v1/account/account_menu?key=' + key, {
+          method: 'POST',
+          credentials: 'include',
+          headers: h,
+          body: JSON.stringify({ context: ctx })
+        });
       }).then(function (r) { return r.json(); }).then(function (j) {
         var h = findKey(j, 'activeAccountHeaderRenderer', 0);
-        if (!h) return;
+        if (!h) { retrySoon(); return; }
         var ph = h.accountPhoto && h.accountPhoto.thumbnails;
         var url = ph && ph.length ? ph[ph.length - 1].url : '';
         YV.account(txt(h.accountName), txt(h.email), url || '');
-      }).catch(function () {});
+      }).catch(function () { retrySoon(); });
     } catch (e) {}
   }
   var last = 0;
   function maybe() {
     var now = Date.now();
     if (now - last < 20 * 60 * 1000) return;
-    if (!window.ytcfg || !ytcfg.get || ytcfg.get('LOGGED_IN') === undefined) return;
+    if (!window.ytcfg || !ytcfg.get || !ytcfg.get('INNERTUBE_API_KEY')) return;
     last = now;
     sync();
   }
