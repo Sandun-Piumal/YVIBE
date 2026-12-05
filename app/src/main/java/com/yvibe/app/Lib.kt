@@ -13,6 +13,7 @@ object Lib {
 
     private fun put(c: Context, kind: String, a: JSONArray) {
         sp(c).edit().putString(kind, a.toString()).apply()
+        Thumbs.syncSoon(c)
     }
 
     fun isSaved(c: Context, id: String): Boolean {
