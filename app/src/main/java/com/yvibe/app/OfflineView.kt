@@ -136,15 +136,21 @@ class OfflineView(
         if (busy) return
         busy = true
         retryTv.text = "Checking..."
-        ui.postDelayed({
-            busy = false
-            if (isOnline()) {
-                retryTv.text = "Try again"
-                onBack()
-            } else {
-                retryTv.text = "Still offline - try again"
+        val t0 = System.currentTimeMillis()
+        Thread {
+            val ok = try { isOnline() } catch (e: Exception) { false }
+            val wait = 900 - (System.currentTimeMillis() - t0)
+            if (wait > 0) try { Thread.sleep(wait) } catch (e: Exception) { }
+            ui.post {
+                busy = false
+                if (ok) {
+                    retryTv.text = "Try again"
+                    onBack()
+                } else {
+                    retryTv.text = "Still offline - try again"
+                }
             }
-        }, 900)
+        }.start()
     }
 
     /** start / stop the animation together with visibility */
