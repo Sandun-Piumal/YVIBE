@@ -1171,6 +1171,7 @@ class MainActivity : AppCompatActivity() {
     // ---------- no internet: a native screen over the page ----------
     private var offlineFrom = ""
     private var forcedOffline = false
+    private var loadFailed = false
     private var netOnline = true
     private lateinit var offlineV: OfflineView
     private var netCb: android.net.ConnectivityManager.NetworkCallback? = null
@@ -1610,7 +1611,7 @@ class MainActivity : AppCompatActivity() {
                 setWatchMode(url.contains("/watch"))
                 setShortsMode(url.contains("/shorts") || url.contains("m.youtube.com/feed/"))
                 selectTab(tabForUrl(url))
-                if (url.startsWith("http") && !url.contains("yvibe.local")) forcedOffline = false
+                if (url.startsWith("http") && !url.contains("yvibe.local")) loadFailed = false
                 updateOffline()
             }
 
@@ -1624,18 +1625,24 @@ class MainActivity : AppCompatActivity() {
                 val u = request.url.toString()
                 if (!u.startsWith("http") || u.contains("yvibe.local")) return
                 val c = error.errorCode
-                // no connection / name not found / cannot connect / timed out / network io
-                if (c == WebViewClient.ERROR_HOST_LOOKUP || c == WebViewClient.ERROR_CONNECT || c == WebViewClient.ERROR_TIMEOUT ||
-                    c == WebViewClient.ERROR_IO || !isOnline()
-                ) {
+                val d = error.description?.toString() ?: ""
+                // no connection / name not found / cannot connect / timed out / network changed ...
+                val netErr = c == WebViewClient.ERROR_HOST_LOOKUP || c == WebViewClient.ERROR_CONNECT ||
+                    c == WebViewClient.ERROR_TIMEOUT || c == WebViewClient.ERROR_IO ||
+                    Regex("INTERNET_DISCONNECTED|NETWORK_CHANGED|NAME_NOT_RESOLVED|CONNECTION_|TIMED_OUT|ADDRESS_UNREACHABLE|PROXY|NETWORK_ACCESS").containsMatchIn(d)
+                if (netErr || !isOnline()) {
                     offlineFrom = u
+                    loadFailed = true
                     forcedOffline = true
                     updateOffline()
                 }
             }
 
             override fun onPageFinished(view: WebView, url: String) {
-                if (view === web) updateOffline()
+                if (view === web) {
+                    if (!loadFailed && url.startsWith("http") && !url.contains("yvibe.local") && isOnline()) forcedOffline = false
+                    updateOffline()
+                }
                 if (view === web) {
                     skelH.removeCallbacks(skelHide)
                     skelH.postDelayed(skelHide, 3500)
