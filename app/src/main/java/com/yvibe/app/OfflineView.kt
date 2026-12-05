@@ -45,7 +45,27 @@ class OfflineView(
     private var busy = false
 
     init {
-        setBackgroundColor(col(R.color.lavender))
+        // dark panel with rounded top corners, like the Home page under the header
+        background = object : android.graphics.drawable.Drawable() {
+            private val bp = Paint(Paint.ANTI_ALIAS_FLAG)
+            override fun draw(c: Canvas) {
+                val w = bounds.width().toFloat()
+                val h = bounds.height().toFloat()
+                val rad = dp(24f)
+                // header purple showing through the two corners
+                bp.shader = LinearGradient(0f, 0f, w, 0f, 0xFFA25BFF.toInt(), 0xFF6A27D6.toInt(), Shader.TileMode.CLAMP)
+                c.drawRect(0f, 0f, w, rad, bp)
+                bp.shader = null
+                bp.color = col(R.color.lavender)
+                val path = Path()
+                path.addRoundRect(RectF(0f, 0f, w, h + rad), floatArrayOf(rad, rad, rad, rad, 0f, 0f, 0f, 0f), Path.Direction.CW)
+                c.drawPath(path, bp)
+            }
+            override fun setAlpha(alpha: Int) {}
+            override fun setColorFilter(cf: ColorFilter?) {}
+            @Deprecated("Deprecated in Java")
+            override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+        }
         isClickable = true   // do not let touches fall through to the page below
 
         val box = LinearLayout(ctx)
@@ -173,6 +193,36 @@ class OfflineView(
             val cx = width / 2f
             val cy = height * 0.48f
 
+            // thin flowing curves across the page, like the ones in the header
+            val cvx = width / 360f
+            val cvy = height / 140f * 0.45f
+            val lines = arrayOf(
+                floatArrayOf(-20f, 100f, 50f, 20f, 130f, 130f, 220f, 70f, 340f, 10f, 400f, 60f),
+                floatArrayOf(-20f, 120f, 70f, 60f, 150f, 140f, 250f, 90f, 350f, 60f, 400f, 100f),
+                floatArrayOf(-20f, 70f, 60f, 10f, 160f, 90f, 240f, 40f, 340f, 20f, 400f, 30f)
+            )
+            val offs = floatArrayOf(0.05f, 0.62f, 0.34f)
+            val cp = Path()
+            p.style = Paint.Style.STROKE
+            p.strokeCap = Paint.Cap.ROUND
+            for (k in 0 until 3) {
+                val l = lines[k]
+                val dy = height * offs[k] + dp(10f) * sin(2.0 * PI * (t + k * 0.33f)).toFloat()
+                cp.reset()
+                cp.moveTo(l[0] * cvx, l[1] * cvy + dy)
+                cp.cubicTo(l[2] * cvx, l[3] * cvy + dy, l[4] * cvx, l[5] * cvy + dy, l[6] * cvx, l[7] * cvy + dy)
+                // smooth continuation (mirrored control point)
+                cp.cubicTo(
+                    (2 * l[6] - l[4]) * cvx, (2 * l[7] - l[5]) * cvy + dy,
+                    l[8] * cvx, l[9] * cvy + dy, l[10] * cvx, l[11] * cvy + dy
+                )
+                p.strokeWidth = dp(1.4f)
+                p.color = 0xFFB794FF.toInt()
+                p.alpha = 70 - k * 12
+                c.drawPath(cp, p)
+            }
+            p.alpha = 255
+
             // soft pulsing glow
             val gr = dp(100f) * (0.9f + 0.16f * wave(0f))
             p.shader = RadialGradient(cx, cy, gr, intArrayOf(0x477C3AED, 0x007C3AED), floatArrayOf(0f, 1f), Shader.TileMode.CLAMP)
@@ -225,23 +275,19 @@ class OfflineView(
             p.strokeCap = Paint.Cap.ROUND
             p.strokeWidth = 5f * u
             p.color = Color.WHITE
-            val arcs = arrayOf(
-                floatArrayOf(8f, 26f, 32f, 4f, 56f, 26f),
-                floatArrayOf(16f, 35f, 32f, 20f, 48f, 35f),
-                floatArrayOf(24f, 44f, 32f, 36f, 40f, 44f)
-            )
+            // three round wifi curves, all centred on the dot
+            val ccx = 32f * u
+            val ccy = 50f * u
+            val radii = floatArrayOf(11f, 23f, 35f)
             for (i in 0 until 3) {
-                val a = arcs[i]
-                val path = Path()
-                path.moveTo(a[0] * u, a[1] * u)
-                path.quadTo(a[2] * u, a[3] * u, a[4] * u, a[5] * u)
-                // outer arc lights first, inner last, then all fade
-                p.alpha = (255 * (0.22f + 0.78f * wave(-0.12f * (2 - i)) )).toInt().coerceIn(0, 255)
-                c.drawPath(path, p)
+                val rr = radii[i] * u
+                // inner arc lights first, outer last
+                p.alpha = (255 * (0.45f + 0.55f * wave(-0.12f * i))).toInt().coerceIn(0, 255)
+                c.drawArc(RectF(ccx - rr, ccy - rr, ccx + rr, ccy + rr), -135f, 90f, false, p)
             }
             p.alpha = 255
             p.style = Paint.Style.FILL
-            c.drawCircle(32f * u, 52f * u, 4f * u, p)
+            c.drawCircle(ccx, ccy, 4f * u, p)
 
             // the slash draws itself over the sign, holds, then fades
             val s = t
@@ -252,15 +298,23 @@ class OfflineView(
             }
             val fade = if (s > 0.82f) max(0f, 1f - (s - 0.82f) / 0.18f) else 1f
             if (frac > 0f) {
+                val x0 = 10f * u
+                val y0 = 10f * u
+                val x1 = 54f * u
+                val y1 = 56f * u
+                val ex = x0 + (x1 - x0) * frac
+                val ey = y0 + (y1 - y0) * frac
                 p.style = Paint.Style.STROKE
-                p.strokeWidth = 6f * u
-                p.color = 0xFFFFD6D6.toInt()
+                p.strokeCap = Paint.Cap.ROUND
+                // dark edge so the slash cuts cleanly through the curves
+                p.strokeWidth = 11f * u
+                p.color = 0xFF7A33E0.toInt()
                 p.alpha = (255 * fade).toInt()
-                val x0 = 12f * u
-                val y0 = 8f * u
-                val x1 = 52f * u
-                val y1 = 58f * u
-                c.drawLine(x0, y0, x0 + (x1 - x0) * frac, y0 + (y1 - y0) * frac, p)
+                c.drawLine(x0, y0, ex, ey, p)
+                p.strokeWidth = 5f * u
+                p.color = Color.WHITE
+                p.alpha = (255 * fade).toInt()
+                c.drawLine(x0, y0, ex, ey, p)
             }
             p.alpha = 255
             c.restore()
