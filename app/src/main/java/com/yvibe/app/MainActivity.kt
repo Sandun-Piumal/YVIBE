@@ -173,6 +173,7 @@ class MainActivity : AppCompatActivity() {
         offlineV.visibility = View.GONE
         wc.addView(offlineV, FrameLayout.LayoutParams(-1, -1))
         watchNetwork()
+        probeNow()
         sug = android.widget.ScrollView(this)
         sug.setBackgroundColor(ContextCompat.getColor(this, R.color.lavender))
         sug.visibility = View.GONE
@@ -1172,6 +1173,17 @@ class MainActivity : AppCompatActivity() {
     private var offlineFrom = ""
     private var forcedOffline = false
     private var loadFailed = false
+    private var probeFailed = false
+    private var lastProbe = 0L
+    private val probeH = android.os.Handler(android.os.Looper.getMainLooper())
+    private val probeLoop = object : Runnable {
+        override fun run() {
+            if (::offlineV.isInitialized && offlineV.visibility == View.VISIBLE) {
+                probeNow()
+                probeH.postDelayed(this, 4000)
+            }
+        }
+    }
     private var netOnline = true
     private lateinit var offlineV: OfflineView
     private var netCb: android.net.ConnectivityManager.NetworkCallback? = null
@@ -1193,15 +1205,50 @@ class MainActivity : AppCompatActivity() {
         val own = u.contains("yvibe.local")
         // while a video or short is open, a short drop in the network should not cover it (unless loading really failed)
         val playing = u.contains("/watch") || u.contains("/shorts")
-        val show = !own && (forcedOffline || (!netOnline && !playing))
+        val show = !own && (forcedOffline || ((!netOnline || probeFailed) && !playing))
+        val was = offlineV.visibility == View.VISIBLE
         if (show) hideSkeleton()
         offlineV.setActive(show)
+        if (show && !was) {
+            probeH.removeCallbacks(probeLoop)
+            probeH.postDelayed(probeLoop, 4000)
+        }
+    }
+
+    /** a quick real test: can we reach the internet? (the phone can say "connected" while nothing gets through) */
+    private fun reach(url: String): Boolean {
+        return try {
+            val con = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+            con.connectTimeout = 2500
+            con.readTimeout = 2500
+            con.useCaches = false
+            con.requestMethod = "GET"
+            val code = con.responseCode
+            con.disconnect()
+            code in 200..399
+        } catch (e: Exception) { false }
+    }
+
+    private fun probeNow() {
+        lastProbe = System.currentTimeMillis()
+        Thread {
+            val ok = reach("https://m.youtube.com/generate_204") || reach("https://www.gstatic.com/generate_204")
+            runOnUiThread {
+                if (ok) {
+                    if (!netOnline || probeFailed || forcedOffline) backOnline()
+                } else {
+                    probeFailed = true
+                    updateOffline()
+                }
+            }
+        }.start()
     }
 
     private fun backOnline() {
         val wasShown = ::offlineV.isInitialized && offlineV.visibility == View.VISIBLE
         netOnline = true
         forcedOffline = false
+        probeFailed = false
         updateOffline()
         if (wasShown) {
             val u = web.url ?: ""
@@ -1220,7 +1267,7 @@ class MainActivity : AppCompatActivity() {
                 private fun check() {
                     runOnUiThread {
                         val on = isOnline()
-                        if (on) backOnline() else { netOnline = false; updateOffline() }
+                        if (on) { netOnline = true; probeNow() } else { netOnline = false; updateOffline() }
                     }
                 }
                 override fun onAvailable(network: android.net.Network) = check()
@@ -1611,7 +1658,10 @@ class MainActivity : AppCompatActivity() {
                 setWatchMode(url.contains("/watch"))
                 setShortsMode(url.contains("/shorts") || url.contains("m.youtube.com/feed/"))
                 selectTab(tabForUrl(url))
-                if (url.startsWith("http") && !url.contains("yvibe.local")) loadFailed = false
+                if (url.startsWith("http") && !url.contains("yvibe.local")) {
+                    loadFailed = false
+                    if (System.currentTimeMillis() - lastProbe > 8000) probeNow()
+                }
                 updateOffline()
             }
 
