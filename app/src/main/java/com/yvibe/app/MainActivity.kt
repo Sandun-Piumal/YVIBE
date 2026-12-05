@@ -169,6 +169,10 @@ class MainActivity : AppCompatActivity() {
         skel = SkeletonView(this)
         skel.visibility = View.GONE
         wc.addView(skel, 1, FrameLayout.LayoutParams(-1, -1))
+        offlineV = OfflineView(this, { isOnline() }, { backOnline() }, { web.loadUrl(LIB_URL + "#downloads") })
+        offlineV.visibility = View.GONE
+        wc.addView(offlineV, FrameLayout.LayoutParams(-1, -1))
+        watchNetwork()
         sug = android.widget.ScrollView(this)
         sug.setBackgroundColor(ContextCompat.getColor(this, R.color.lavender))
         sug.visibility = View.GONE
@@ -560,7 +564,6 @@ class MainActivity : AppCompatActivity() {
         val path = Uri.parse(url).path ?: "/"
         return when {
             url.contains("yvibe.local/notifications") -> -1
-            url.contains("yvibe.local/offline") -> -1
             url.contains("yvibe.local/library") -> 2
             url.contains("yvibe.local/settings") || url.contains("yvibe.local/account") -> 3
             path.startsWith("/shorts") -> 1
@@ -876,22 +879,6 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
-        fun isOnline(): Boolean = this@MainActivity.isOnline()
-
-        @JavascriptInterface
-        fun retryOffline() {
-            runOnUiThread {
-                val u = offlineFrom.ifBlank { BASE }
-                web.loadUrl(u)
-            }
-        }
-
-        @JavascriptInterface
-        fun openDownloads() {
-            runOnUiThread { web.loadUrl(LIB_URL + "#downloads") }
-        }
-
-        @JavascriptInterface
         fun notifList(): String = Notif.listJson(applicationContext)
 
         @JavascriptInterface
@@ -1181,15 +1168,67 @@ class MainActivity : AppCompatActivity() {
         sheet.show()
     }
 
+    // ---------- no internet: a native screen over the page ----------
     private var offlineFrom = ""
+    private var forcedOffline = false
+    private var netOnline = true
+    private lateinit var offlineV: OfflineView
+    private var netCb: android.net.ConnectivityManager.NetworkCallback? = null
 
     private fun isOnline(): Boolean {
         return try {
             val cm = getSystemService(CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
             val n = cm.activeNetwork ?: return false
             val nc = cm.getNetworkCapabilities(n) ?: return false
-            nc.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            nc.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                nc.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
         } catch (e: Exception) { true }
+    }
+
+    /** the screen shows when there is no internet and the page is not one of our own (those work offline) */
+    private fun updateOffline() {
+        if (!::offlineV.isInitialized) return
+        val u = web.url ?: ""
+        val own = u.contains("yvibe.local")
+        // while a video or short is open, a short drop in the network should not cover it (unless loading really failed)
+        val playing = u.contains("/watch") || u.contains("/shorts")
+        val show = !own && (forcedOffline || (!netOnline && !playing))
+        if (show) hideSkeleton()
+        offlineV.setActive(show)
+    }
+
+    private fun backOnline() {
+        val wasShown = ::offlineV.isInitialized && offlineV.visibility == View.VISIBLE
+        netOnline = true
+        forcedOffline = false
+        updateOffline()
+        if (wasShown) {
+            val u = web.url ?: ""
+            if (offlineFrom.isNotBlank()) web.loadUrl(offlineFrom)
+            else if (u.isBlank() || u.startsWith("chrome-error") || u == "about:blank") web.loadUrl(BASE)
+            else web.reload()
+            offlineFrom = ""
+        }
+    }
+
+    private fun watchNetwork() {
+        netOnline = isOnline()
+        try {
+            val cm = getSystemService(CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+            val cb = object : android.net.ConnectivityManager.NetworkCallback() {
+                private fun check() {
+                    runOnUiThread {
+                        val on = isOnline()
+                        if (on) backOnline() else { netOnline = false; updateOffline() }
+                    }
+                }
+                override fun onAvailable(network: android.net.Network) = check()
+                override fun onLost(network: android.net.Network) = check()
+                override fun onCapabilitiesChanged(network: android.net.Network, nc: android.net.NetworkCapabilities) = check()
+            }
+            cm.registerDefaultNetworkCallback(cb)
+            netCb = cb
+        } catch (e: Exception) { }
     }
 
     private fun updateBell() {
@@ -1571,6 +1610,8 @@ class MainActivity : AppCompatActivity() {
                 setWatchMode(url.contains("/watch"))
                 setShortsMode(url.contains("/shorts") || url.contains("m.youtube.com/feed/"))
                 selectTab(tabForUrl(url))
+                if (url.startsWith("http") && !url.contains("yvibe.local")) forcedOffline = false
+                updateOffline()
             }
 
             override fun onPageCommitVisible(view: WebView, url: String) {
@@ -1588,12 +1629,13 @@ class MainActivity : AppCompatActivity() {
                     c == WebViewClient.ERROR_IO || !isOnline()
                 ) {
                     offlineFrom = u
-                    hideSkeleton()
-                    web.loadUrl(OFFLINE_URL)
+                    forcedOffline = true
+                    updateOffline()
                 }
             }
 
             override fun onPageFinished(view: WebView, url: String) {
+                if (view === web) updateOffline()
                 if (view === web) {
                     skelH.removeCallbacks(skelHide)
                     skelH.postDelayed(skelHide, 3500)
@@ -1608,14 +1650,19 @@ class MainActivity : AppCompatActivity() {
 
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                 val u = request.url.toString()
+                // our own pages ask for ".../vi/<id>/mqdefault.jpg": use the saved copy when there is one
+                if (u.startsWith("https://i.ytimg.com/vi/") && u.endsWith("/mqdefault.jpg")) {
+                    val id = u.removePrefix("https://i.ytimg.com/vi/").removeSuffix("/mqdefault.jpg")
+                    val st = Thumbs.stream(applicationContext, id)
+                    if (st != null) {
+                        val r = WebResourceResponse("image/jpeg", null, st)
+                        r.responseHeaders = mapOf("Access-Control-Allow-Origin" to "*", "Cache-Control" to "max-age=3600")
+                        return r
+                    }
+                }
                 if (u == START_URL) {
                     return WebResourceResponse(
                         "text/html", "utf-8", ByteArrayInputStream(page(WELCOME_HTML).toByteArray(Charsets.UTF_8))
-                    )
-                }
-                if (u.startsWith(OFFLINE_URL)) {
-                    return WebResourceResponse(
-                        "text/html", "utf-8", ByteArrayInputStream(page(OFFLINE_HTML).toByteArray(Charsets.UTF_8))
                     )
                 }
                 if (u.startsWith(NOTIF_URL)) {
@@ -1814,6 +1861,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         refreshNotifs()
+        Thumbs.syncSoon(applicationContext)
         if (::web.isInitialized) web.evaluateJavascript("window.__yvBg=false;", null)
         miniWeb?.evaluateJavascript("window.__yvBg=false;", null)
     }
@@ -1841,6 +1889,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        try { netCb?.let { (getSystemService(CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).unregisterNetworkCallback(it) } } catch (e: Exception) { }
         dl?.destroy()
         miniWeb?.destroy()
         PlaybackService.controller = null
@@ -2317,106 +2366,6 @@ YV.notifFetch();
 </html>
 """
 
-        const val OFFLINE_HTML = """
-<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<style>
-*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{height:100%;margin:0;background:#F4F0FF;font-family:Roboto,system-ui,sans-serif;color:#1E1B3A;overflow:hidden}
-.wrap{min-height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px 28px 120px;text-align:center}
-.art{position:relative;width:240px;height:220px;margin-bottom:14px}
-.glow{position:absolute;left:50%;top:48%;width:190px;height:190px;margin:-95px 0 0 -95px;border-radius:50%;background:radial-gradient(circle,rgba(124,58,237,.28),rgba(124,58,237,0) 70%);animation:breathe 3.2s ease-in-out infinite}
-.ring{position:absolute;left:50%;top:48%;border-radius:50%;border:2px solid rgba(124,58,237,.35);transform:translate(-50%,-50%);animation:ripple 3.2s ease-out infinite}
-.r1{width:90px;height:90px}
-.r2{width:90px;height:90px;animation-delay:1.06s}
-.r3{width:90px;height:90px;animation-delay:2.12s}
-.card{position:absolute;left:50%;top:48%;width:112px;height:112px;margin:-56px 0 0 -56px;border-radius:34px;background:linear-gradient(145deg,#A25BFF,#6A27D6);box-shadow:0 18px 36px rgba(106,39,214,.38);display:flex;align-items:center;justify-content:center;animation:float 3.4s ease-in-out infinite}
-.card svg{width:64px;height:64px;overflow:visible}
-.arc{fill:none;stroke:#fff;stroke-width:5;stroke-linecap:round;opacity:.25;animation:blink 2.4s infinite}
-.a1{animation-delay:0s}.a2{animation-delay:.25s}.a3{animation-delay:.5s}
-.dotw{fill:#fff}
-.slash{stroke:#FFD6D6;stroke-width:6;stroke-linecap:round;stroke-dasharray:70;stroke-dashoffset:70;animation:draw 2.4s ease-in-out infinite}
-.spark{position:absolute;width:10px;height:10px;border-radius:50%;background:#B79BFF;opacity:.0;animation:spark 3.6s ease-in-out infinite}
-.s1{left:22px;top:46px}
-.s2{right:20px;top:70px;animation-delay:1.2s;width:8px;height:8px}
-.s3{left:40px;bottom:30px;animation-delay:2.2s;width:7px;height:7px}
-h1{font-size:23px;margin:6px 0 8px;font-weight:800;letter-spacing:.2px}
-p{margin:0 auto;max-width:290px;font-size:14.5px;line-height:1.55;color:#5A5680}
-.btn{margin-top:26px;border:0;border-radius:26px;padding:14px 34px;font:700 15px Roboto,system-ui,sans-serif;color:#fff;background:linear-gradient(135deg,#8B45F5,#6A27D6);box-shadow:0 10px 22px rgba(106,39,214,.35);display:inline-flex;align-items:center;gap:10px}
-.btn:active{transform:scale(.97)}
-.spin{width:16px;height:16px;border-radius:50%;border:2.5px solid rgba(255,255,255,.4);border-top-color:#fff;display:none;animation:rot .8s linear infinite}
-.busy .spin{display:inline-block}
-.alt{margin-top:14px;border:0;background:none;color:#7C3AED;font:700 14px Roboto,system-ui,sans-serif;padding:10px 14px}
-.wait{margin-top:18px;font-size:12.5px;color:#8A86A8}
-.wait i{display:inline-block;width:5px;height:5px;margin-left:3px;border-radius:50%;background:#8A86A8;animation:dots 1.2s infinite}
-.wait i:nth-child(2){animation-delay:.2s}.wait i:nth-child(3){animation-delay:.4s}
-@keyframes float{0%,100%{transform:translateY(0) rotate(-1.5deg)}50%{transform:translateY(-10px) rotate(1.5deg)}}
-@keyframes breathe{0%,100%{transform:scale(.92);opacity:.8}50%{transform:scale(1.08);opacity:1}}
-@keyframes ripple{0%{width:90px;height:90px;opacity:.7}100%{width:230px;height:230px;opacity:0}}
-@keyframes blink{0%,100%{opacity:.2}35%{opacity:1}70%{opacity:.2}}
-@keyframes draw{0%,15%{stroke-dashoffset:70}55%,85%{stroke-dashoffset:0}100%{stroke-dashoffset:-70}}
-@keyframes spark{0%,100%{opacity:0;transform:translateY(0) scale(.6)}50%{opacity:.9;transform:translateY(-14px) scale(1)}}
-@keyframes rot{to{transform:rotate(360deg)}}
-@keyframes dots{0%,80%,100%{opacity:.25}40%{opacity:1}}
-html.dk,html.dk body{background:#15121F;color:#F1ECFF}
-html.dk p{color:#B9B5D9}
-html.dk .ring{border-color:rgba(183,155,255,.4)}
-html.dk .alt{color:#B79BFF}
-html.dk .wait{color:#8F8BB0}
-html.dk .wait i{background:#8F8BB0}
-</style>
-</head>
-<body>
-<div class="wrap">
-  <div class="art">
-    <div class="glow"></div>
-    <div class="ring r1"></div><div class="ring r2"></div><div class="ring r3"></div>
-    <div class="spark s1"></div><div class="spark s2"></div><div class="spark s3"></div>
-    <div class="card">
-      <svg viewBox="0 0 64 64">
-        <path class="arc a3" d="M8 26 Q32 4 56 26"/>
-        <path class="arc a2" d="M16 35 Q32 20 48 35"/>
-        <path class="arc a1" d="M24 44 Q32 36 40 44"/>
-        <circle class="dotw" cx="32" cy="52" r="4"/>
-        <path class="slash" d="M12 8 L52 58"/>
-      </svg>
-    </div>
-  </div>
-  <h1>You're offline</h1>
-  <p>YVIBE can't reach the internet right now. Check your Wi-Fi or mobile data, then try again.</p>
-  <button class="btn" id="retry"><span class="spin"></span><span id="rt">Try again</span></button>
-  <button class="alt" id="dl">Open Downloads</button>
-  <div class="wait">Waiting for connection<i></i><i></i><i></i></div>
-</div>
-<script>
-var busy = false;
-function retry() {
-  if (busy) return;
-  busy = true;
-  var b = document.getElementById('retry');
-  b.className = 'btn busy';
-  document.getElementById('rt').textContent = 'Checking...';
-  setTimeout(function () {
-    var ok = false;
-    try { ok = YV.isOnline(); } catch (e) { ok = navigator.onLine; }
-    if (ok) { try { YV.retryOffline(); } catch (e) {} return; }
-    busy = false;
-    b.className = 'btn';
-    document.getElementById('rt').textContent = 'Still offline - try again';
-  }, 900);
-}
-document.getElementById('retry').addEventListener('click', retry);
-document.getElementById('dl').addEventListener('click', function () { try { YV.openDownloads(); } catch (e) {} });
-window.addEventListener('online', function () { try { YV.retryOffline(); } catch (e) {} });
-setInterval(function () { try { if (!busy && YV.isOnline()) YV.retryOffline(); } catch (e) {} }, 3000);
-</script>
-</body>
-</html>
-"""
-
         const val SETTINGS_HTML = """
 <!doctype html>
 <html lang="en">
@@ -2626,7 +2575,6 @@ document.getElementById('app').onclick = function (e) {
         const val ACCOUNT_URL = "https://yvibe.local/account"   // this phone: liked, watch later, subscriptions
         const val SETTINGS_URL = "https://yvibe.local/settings"
         const val NOTIF_URL = "https://yvibe.local/notifications"
-        const val OFFLINE_URL = "https://yvibe.local/offline"
         const val START_URL = "https://yvibe.local/welcome"   // served from WELCOME_HTML below, no extra file
 
         // Requests containing any of these are dropped (ad servers / ad tracking)
