@@ -419,7 +419,27 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
+    private var startupChecking = true
+    private var skelWanted = -1
+
+    private var lastOk = 0L
+
     private fun showSkeletonMode(mode: Int) {
+        // check the connection first, on every page change: no loading screen while offline
+        if (startupChecking || !netOnline || probeFailed || forcedOffline) {
+            skelWanted = mode
+            skelH.removeCallbacks(skelHide)
+            skel.visibility = View.GONE
+            return
+        }
+        if (System.currentTimeMillis() - lastOk > 3000) {
+            // result is old: test now, the loading screen follows only if the internet is really there
+            skelWanted = mode
+            skel.visibility = View.GONE
+            probeNow()
+            return
+        }
+        skelWanted = -1
         skel.mode = mode
         skel.visibility = View.VISIBLE
         skelH.removeCallbacks(skelHide)
@@ -427,6 +447,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun hideSkeleton() {
+        skelWanted = -1
         skelH.removeCallbacks(skelHide)
         skel.visibility = View.GONE
     }
@@ -1234,12 +1255,15 @@ class MainActivity : AppCompatActivity() {
         Thread {
             val ok = reach("https://m.youtube.com/generate_204") || reach("https://www.gstatic.com/generate_204")
             runOnUiThread {
+                if (ok) lastOk = System.currentTimeMillis()
+                if (startupChecking) startupChecking = false
                 if (ok) {
                     if (!netOnline || probeFailed || forcedOffline) backOnline()
                 } else {
                     probeFailed = true
                     updateOffline()
                 }
+                if (ok && skelWanted >= 0 && !offlineV.isShown) showSkeletonMode(skelWanted)
             }
         }.start()
     }
@@ -1261,6 +1285,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun watchNetwork() {
         netOnline = isOnline()
+        if (!netOnline) updateOffline()
         try {
             val cm = getSystemService(CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
             val cb = object : android.net.ConnectivityManager.NetworkCallback() {
