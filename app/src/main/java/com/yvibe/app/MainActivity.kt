@@ -169,7 +169,7 @@ class MainActivity : AppCompatActivity() {
         skel = SkeletonView(this)
         skel.visibility = View.GONE
         wc.addView(skel, 1, FrameLayout.LayoutParams(-1, -1))
-        offlineV = OfflineView(this, { isOnline() }, { backOnline() }, { web.loadUrl(LIB_URL + "#downloads") })
+        offlineV = OfflineView(this, { reach("https://m.youtube.com/generate_204") || reach("https://www.gstatic.com/generate_204") }, { backOnline() }, { web.loadUrl(LIB_URL + "#downloads") })
         offlineV.visibility = View.GONE
         wc.addView(offlineV, FrameLayout.LayoutParams(-1, -1))
         watchNetwork()
@@ -1192,6 +1192,7 @@ class MainActivity : AppCompatActivity() {
 
     // ---------- no internet: a native screen over the page ----------
     private var offlineFrom = ""
+    private var failRetry = 0
     private var forcedOffline = false
     private var loadFailed = false
     private var probeFailed = false
@@ -1226,7 +1227,10 @@ class MainActivity : AppCompatActivity() {
         val own = u.contains("yvibe.local")
         // while a video or short is open, a short drop in the network should not cover it (unless loading really failed)
         val playing = u.contains("/watch") || u.contains("/shorts")
-        val show = !own && (forcedOffline || ((!netOnline || probeFailed) && !playing))
+        // the offline screen appears only when the real internet test has failed
+        val show = !own && probeFailed && (!playing || loadFailed)
+        // while a failed page is being checked, keep the system error page out of sight
+        web.alpha = if (!own && forcedOffline && !probeFailed) 0f else 1f
         val was = offlineV.visibility == View.VISIBLE
         if (show) hideSkeleton()
         offlineV.setActive(show)
@@ -1270,11 +1274,14 @@ class MainActivity : AppCompatActivity() {
 
     private fun backOnline() {
         val wasShown = ::offlineV.isInitialized && offlineV.visibility == View.VISIBLE
+        val wasSuspect = forcedOffline && failRetry < 2
+        if (forcedOffline) failRetry++
         netOnline = true
         forcedOffline = false
+        loadFailed = false
         probeFailed = false
         updateOffline()
-        if (wasShown) {
+        if (wasShown || wasSuspect) {
             val u = web.url ?: ""
             if (offlineFrom.isNotBlank()) web.loadUrl(offlineFrom)
             else if (u.isBlank() || u.startsWith("chrome-error") || u == "about:blank") web.loadUrl(BASE)
@@ -1285,14 +1292,13 @@ class MainActivity : AppCompatActivity() {
 
     private fun watchNetwork() {
         netOnline = isOnline()
-        if (!netOnline) updateOffline()
         try {
             val cm = getSystemService(CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
             val cb = object : android.net.ConnectivityManager.NetworkCallback() {
                 private fun check() {
                     runOnUiThread {
                         val on = isOnline()
-                        if (on) { netOnline = true; probeNow() } else { netOnline = false; updateOffline() }
+                        netOnline = on; probeNow()
                     }
                 }
                 override fun onAvailable(network: android.net.Network) = check()
@@ -1684,7 +1690,7 @@ class MainActivity : AppCompatActivity() {
                 setShortsMode(url.contains("/shorts") || url.contains("m.youtube.com/feed/"))
                 selectTab(tabForUrl(url))
                 if (url.startsWith("http") && !url.contains("yvibe.local")) {
-                    loadFailed = false
+                    if (!forcedOffline) loadFailed = false
                     if (System.currentTimeMillis() - lastProbe > 8000) probeNow()
                 }
                 updateOffline()
@@ -1708,14 +1714,24 @@ class MainActivity : AppCompatActivity() {
                 if (netErr || !isOnline()) {
                     offlineFrom = u
                     loadFailed = true
-                    forcedOffline = true
+                    if (failRetry < 2) forcedOffline = true
                     updateOffline()
+                    probeNow()   // decide with a real internet test
                 }
             }
 
             override fun onPageFinished(view: WebView, url: String) {
                 if (view === web) {
-                    if (!loadFailed && url.startsWith("http") && !url.contains("yvibe.local") && isOnline()) forcedOffline = false
+                    // the system error page ("Webpage not available") is a finished page too: never trust it
+                    val ttl = (view.title ?: "").lowercase()
+                    if (ttl.contains("not available") || ttl.contains("webpage not")) {
+                        if (url.startsWith("http") && !url.contains("yvibe.local")) offlineFrom = url
+                        loadFailed = true
+                        if (failRetry < 2) forcedOffline = true
+                        updateOffline()
+                        probeNow()
+                    } else if (!loadFailed && url.startsWith("http") && !url.contains("yvibe.local") &&
+                        isOnline() && !probeFailed && System.currentTimeMillis() - lastOk < 15000) { forcedOffline = false; failRetry = 0 }
                     updateOffline()
                 }
                 if (view === web) {
